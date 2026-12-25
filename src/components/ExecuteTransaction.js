@@ -1,3 +1,4 @@
+import { describeCall, showText } from "@/common/calldata.mjs"
 import { maybeFormatEther } from "@/common/utils"
 import { useEffect, useRef, useState } from "react"
 
@@ -82,11 +83,14 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
         return () => clearInterval(interval)
       }, [])
 
+    const call = transactionInfo?.type == 'contract' ? describeCall(transactionInfo) : null
+    const isMismatch = call?.status == 'mismatch'
+
     const alreadySigned = approvers && approvers.includes(signerAddress)
-    const canSign = signerAddress && !approvers.includes(signerAddress) && safeTransaction && threshold && approvers.length < threshold - 1
-    const canExecute = threshold && signerAddress && 
+    const canSign = !isMismatch && signerAddress && !approvers.includes(signerAddress) && safeTransaction && threshold && approvers.length < threshold - 1
+    const canExecute = !isMismatch && (threshold && signerAddress && 
         (approvers.length >= threshold - 1 && !approvers.includes(signerAddress)) ||
-        (approvers.length >= threshold && approvers.includes(signerAddress))
+        (approvers.length >= threshold && approvers.includes(signerAddress)))
 
     async function signOnChain () {
         if (!canSign) return
@@ -119,7 +123,7 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
         <div>
             <div className="content box">            
                 <h4>Transaction Info</h4>
-                        <p>Name: {transactionInfo?.name || 'N/A'}</p>
+                        <p style={{overflowWrap: 'anywhere'}}>Name: {showText(transactionInfo?.name || 'N/A')}</p>
                         <p>Type: {transactionInfo?.type == 'simple' ? 'Transfer' : 'Contract call'}</p>
                         <p>Tokens with transaction (VC): {maybeFormatEther(transactionInfo.value)}</p>
                         <p>To: {transactionInfo.to}</p>
@@ -137,21 +141,29 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
                             
                         }
                 {
-                    transactionInfo?.type == 'contract' && <>
-                        <p>Arguments:</p>
-                        <ul>
-                            {
-                                transactionInfo.inputInfo.map((input, i) => (
-                                    <li key={i}>{(input.name || 'Input ' + i) + ' (' + input.type + ')'}: {input.value}</li>
-                                ))
-                            }
-                        </ul>
+                    call && <>
+                        {call.status == 'verified' && <>
+                            <p style={{overflowWrap: 'anywhere'}}>Function: {call.functionName}</p>
+                            <p>Arguments, read from the call data:</p>
+                            <ul style={{overflowWrap: 'anywhere'}}>
+                                {
+                                    call.args.map((arg, i) => (
+                                        <li key={i}>{arg.name + ' (' + arg.type + ')'}: {arg.value}</li>
+                                    ))
+                                }
+                            </ul>
+                            <p>The function and argument names come from the transaction file. Check them against the contract at the address above.</p>
+                        </>}
+                        {call.status == 'mismatch' && <p className="notification is-danger">Do not sign. The function and arguments in this transaction file do not match the call data the multisig would approve. Ask the person who sent the file to build it again.</p>}
+                        {call.status == 'unknown' && <p className="notification is-warning">This transaction file does not describe its call, so the function and arguments cannot be shown. Only sign if you have decoded the call data below yourself.</p>}
+                        <p>Call data:</p>
+                        <pre style={{whiteSpace: 'pre-wrap', wordBreak: 'break-all'}}>{showText(JSON.stringify(transactionInfo.data))}</pre>
                     </>
                 }
                 
                 
             </div>
-            { alreadySigned ? 
+            { isMismatch ? null : alreadySigned ? 
                 <p>You have already signed this transaction. Export the transaction and send it to the other members of the multisig.</p>
                 : (
                     canSign ? (<div>
@@ -168,7 +180,7 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
                 )
             }
             
-            <a className="button" download={formatTransactionFilename(transactionInfo)} href={'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(transactionInfo))}>Export Transaction</a>
+            {!isMismatch && <a className="button" download={formatTransactionFilename(transactionInfo)} href={'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(transactionInfo))}>Export Transaction</a>}
             
         </div>
     )

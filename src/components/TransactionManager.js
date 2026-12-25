@@ -36,6 +36,10 @@ export default function TransactionManager ({ safe, setError, provider }) {
                 throw new Error('Unsupported transaction version.')
             }
 
+            if (!Number.isSafeInteger(transaction.nonce) || typeof (transaction.name ?? '') != 'string') {
+                throw new Error('Invalid transaction file.')
+            }
+
             if (transaction.value) {
                 transaction.value = ethers.BigNumber.from(transaction.value)
             }
