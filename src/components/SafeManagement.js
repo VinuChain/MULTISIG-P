@@ -41,7 +41,6 @@ export default function SafeManagement() {
     }
 
     function formatError(e) {
-        // Trim it to 140 chars
         if (e.message.length <= 140) return e.message
         return e.message.substring(0, 140) + '...'
     }
