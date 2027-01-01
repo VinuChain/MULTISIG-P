@@ -1,41 +1,43 @@
 import { describeCall, quoteText, showText } from "@/common/calldata.mjs"
-import { createSubmitter, loadSnapshot, pollSnapshot } from "@/common/snapshot.mjs"
+import { loadSnapshot, pollSnapshot } from "@/common/snapshot.mjs"
 import { compareNonce, getNextAction } from "@/common/transaction.mjs"
 import { maybeFormatEther } from "@/common/utils"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
+
+// The frame shows where a text from the file ends, so that a part of it cannot look like the next argument
+const TEXT_STYLE = { display: 'inline-block', border: '1px solid', padding: '0 0.25em' }
 
 function formatTransactionFilename(transaction) {
     return (transaction.name || 'transaction_' + transaction.nonce).replace(/[^\w.-]+/g, '_') + '.json'
 }
 
-export default function ExecuteTransaction({ safe, provider, transaction: transactionInfo, setError }) {
+// `submit` and `isSubmitting` belong to the parent, so that leaving this screen does not allow a second submission.
+export default function ExecuteTransaction({ safe, provider, transaction: transactionInfo, setError, submit, isSubmitting, setIsSubmitting }) {
     const [snapshot, setSnapshot] = useState(null)
     const [refreshes, setRefreshes] = useState(0)
-    const [isSubmitting, setIsSubmitting] = useState(false)
-    const [submit] = useState(createSubmitter)
+    const [pollError, setPollError] = useState(null)
+    const isMounted = useRef(false)
 
     useEffect(() => {
-        let hasFailed = false
+        isMounted.current = true
+        return () => { isMounted.current = false }
+    }, [])
+
+    useEffect(() => {
         setSnapshot(null)
         return pollSnapshot({
             load: () => loadSnapshot({ safe, provider, transaction: transactionInfo }),
             onSnapshot: newSnapshot => {
                 setSnapshot(newSnapshot)
-                if (newSnapshot && hasFailed) {
-                    hasFailed = false
-                    setError(null)
-                }
+                setPollError(null)
             },
-            onError: e => {
-                hasFailed = true
-                setError(e)
-            }
+            onError: setPollError
         })
-    }, [safe, provider, transactionInfo, refreshes, setError])
+    }, [safe, provider, transactionInfo, refreshes])
 
     // The screen redraws every 3 seconds, so decode only when the transaction changes.
     const call = useMemo(() => transactionInfo.type == 'contract' ? describeCall(transactionInfo) : null, [transactionInfo])
-    const isReady = snapshot?.transaction === transactionInfo
+    const isReady = snapshot?.transaction === transactionInfo && snapshot.safe === safe
     const { hash, approvers = [], owners, threshold, safeNonce = null, signerAddress, safeTransaction } = isReady ? snapshot : {}
     const action = getNextAction({ transaction: transactionInfo, call, isReady, signerAddress, approvers, owners, threshold, safeNonce })
     const nonceState = compareNonce(transactionInfo.nonce, safeNonce)
@@ -44,13 +46,14 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
         setError(null)
         setIsSubmitting(true)
         try {
-            if (!await submit(send)) return
+            if (!await submit(send)) return // another one is running
             // No other action until the new state is known
             setSnapshot(null)
             setRefreshes(count => count + 1)
         } catch (e) {
             console.log(e)
-            setError(e)
+            // Later, it would look like an error of another transaction
+            if (isMounted.current) setError(e)
         }
         setIsSubmitting(false)
     }
@@ -85,7 +88,7 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
                         {call.args.length > 0 && <p>Arguments, read from the call data:</p>}
                         <ul>
                             {call.args.map((arg, i) => (
-                                <li key={i}>{arg.label + ' (' + arg.type + '): '}<bdi dir="ltr">{arg.value}</bdi>{arg.claimedName && <em>{' (the file calls it ' + quoteText(arg.claimedName) + ', not checked)'}</em>}</li>
+                                <li key={i}>{arg.label + ' (' + arg.type + '): '}<bdi dir="ltr" style={arg.type == 'string' ? TEXT_STYLE : undefined}>{arg.value}</bdi>{arg.claimedName && <em>{' (the file calls it ' + quoteText(arg.claimedName) + ', not checked)'}</em>}</li>
                             ))}
                         </ul>
                         {call.args.some(arg => arg.isRaw) && <p className="notification is-warning">This call carries raw bytes that are not decoded here. They can contain another call. Decode them before you sign.</p>}
@@ -93,6 +96,7 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
                         {!call.isStandard && <p className="notification is-warning">Check this function against the source of the contract at the address above before you sign. The function name comes from the transaction file, and different functions can share the selector {call.selector}.</p>}
                     </>}
                     {call.status == 'mismatch' && <p className="notification is-danger">This transaction cannot be signed here. The function and arguments in the file do not match the call data the multisig would approve. Ask the person who sent the file to build it again.</p>}
+                    {call.status == 'large' && <p className="notification is-danger">This transaction cannot be signed here, because its arguments are too long to show.</p>}
                     {call.status == 'unknown' && <p className="notification is-danger">This transaction cannot be signed here. The file does not describe its call, so there is nothing to check the call data against. Ask the person who sent the file to build it again.</p>}
                     <p>Call data:</p>
                     <pre style={{whiteSpace: 'pre-wrap', wordBreak: 'break-all'}}>{showText(transactionInfo.data)}</pre>
@@ -111,8 +115,8 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
             </div>}
             {action == 'waiting' && <p>There are enough signatures. You can execute this transaction once the multisig has used the earlier nonces.</p>}
             {action == 'not-owner' && <p>This transaction needs more signatures, and the connected account is not an owner of the multisig.</p>}
-            {isSubmitting && <p>Confirm the request in your wallet, then wait until it is mined.</p>}
-            {action == 'unavailable' && <p>Waiting for the multisig and the wallet to answer.</p>}
+            {isSubmitting && <p>Confirm the request in your wallet, then wait until it is mined. If the wallet dropped it, reload this page to try again.</p>}
+            {action == 'unavailable' && <p>Waiting for the multisig and the wallet to answer.{pollError && ' The last request failed: ' + quoteText(pollError.message ?? pollError, 140)}</p>}
 
             {action != 'blocked' && <a className="button" download={formatTransactionFilename(transactionInfo)} href={'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(transactionInfo))}>Export Transaction</a>}
 

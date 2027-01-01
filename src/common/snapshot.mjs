@@ -1,8 +1,11 @@
-import { toSafeTransactionData } from './transaction.mjs'
+import { isSameAddress, toSafeTransactionData } from './transaction.mjs'
 
 // Everything the review screen needs to decide what can be done. It is loaded and replaced as one, and it
-// carries the transaction it belongs to, so the screen cannot show one transaction and submit another.
+// carries the multisig and the transaction it belongs to, so the screen cannot show one and use another.
 export async function loadSnapshot({ safe, provider, transaction }) {
+    if (!isSameAddress(await safe.getAddress(), transaction.safeAddress)) {
+        throw new Error('This transaction was made for another multisig.')
+    }
     const safeTransaction = await safe.createTransaction({ safeTransactionData: toSafeTransactionData(transaction) })
     const hash = await safe.getTransactionHash(safeTransaction)
     const [approvers, owners, threshold, safeNonce, signerAddress] = await Promise.all([
@@ -12,7 +15,7 @@ export async function loadSnapshot({ safe, provider, transaction }) {
         safe.getNonce(),
         Promise.resolve(provider.getSigner()).then(signer => signer.getAddress())
     ])
-    return { transaction, safeTransaction, hash, approvers, owners, threshold, safeNonce, signerAddress }
+    return { safe, transaction, safeTransaction, hash, approvers, owners, threshold, safeNonce, signerAddress }
 }
 
 // Calls `load` again and again, one call at a time, until the returned function is called. `onSnapshot` gets
@@ -20,9 +23,9 @@ export async function loadSnapshot({ safe, provider, transaction }) {
 export function pollSnapshot({ load, onSnapshot, onError, interval = 3000, timeout = 20000 }) {
     let isActive = true
     let timer
+    let timeoutId
 
     async function poll() {
-        let timeoutId
         try {
             const tooLate = new Promise((_, reject) => {
                 timeoutId = setTimeout(() => reject(new Error('The multisig did not answer in time.')), timeout)
@@ -44,6 +47,7 @@ export function pollSnapshot({ load, onSnapshot, onError, interval = 3000, timeo
     return () => {
         isActive = false
         clearTimeout(timer)
+        clearTimeout(timeoutId)
     }
 }
 
@@ -55,7 +59,13 @@ export function createSubmitter() {
         isBusy = true
         try {
             const result = await send()
-            await result?.transactionResponse?.wait()
+            try {
+                await result?.transactionResponse?.wait()
+            } catch (e) {
+                // The wallet sent the same call again with a higher fee
+                const isRepriced = e?.code == 'TRANSACTION_REPLACED' && e.cancelled === false && e.receipt?.status === 1
+                if (!isRepriced) throw e
+            }
             return true
         } finally {
             isBusy = false

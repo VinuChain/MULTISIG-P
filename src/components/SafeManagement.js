@@ -21,6 +21,11 @@ export default function SafeManagement() {
     const [error, setError] = useState(null)
     const [showChoice, setShowChoice] = useState('connect')
 
+    // A multisig that loads late must not replace the one on the screen
+    function connectSafe(newSafe) {
+        setSafe(current => current ?? newSafe)
+    }
+
     async function loadFactory() {
         try {
             if (status == 'connected') {
@@ -81,11 +86,11 @@ export default function SafeManagement() {
                     {!safeFactory && <p>No SafeFactory deployed</p>}
                     {
                         safeFactory && showChoice == 'deploy' && <div>
-                            <SafeDeployer safeFactory={safeFactory} setSafe={setSafe} setError={setError} />
+                            <SafeDeployer safeFactory={safeFactory} setSafe={connectSafe} setError={setError} />
                         </div>
                     }
                     { ethAdapter && showChoice == 'connect' &&
-                        <SafeConnector setSafe={setSafe} setError={setError} ethAdapter={ethAdapter} />
+                        <SafeConnector setSafe={connectSafe} setError={setError} ethAdapter={ethAdapter} />
                     }
                 </div>
             )}

@@ -83,6 +83,12 @@ test('a file cannot crash or freeze the page', () => {
     assert.ok(Date.now() - start < 2000)
 })
 
+test('the size limit counts bytes, as the file size does', () => {
+    const name = '\u5b57'.repeat(MAX_TRANSACTION_SIZE / 3)
+    assert.ok(name.length < MAX_TRANSACTION_SIZE)
+    assert.throws(() => parseTransaction({ ...transfer, name }, options), /too large/)
+})
+
 test('a transaction for another multisig says so', () => {
     assert.throws(() => parseTransaction({ ...contractCall, safeAddress: BOB }, options), /another multisig/)
 })

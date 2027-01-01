@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ethers } from 'ethers'
-import { STANDARD_FUNCTIONS, describeCall, parseInput, quoteText, showText } from './calldata.mjs'
+import { MAX_SHOWN_TEXT, STANDARD_FUNCTIONS, describeCall, parseInput, quoteText, showText } from './calldata.mjs'
 
 const ALICE = '0x00000000000000000000000000000000000a11ce'
 const MALLORY = '0x0000000000000000000000000000000000000bad'
@@ -216,7 +216,12 @@ test('the list of well-known functions has the expected selectors', () => {
         '0x0d582f13': 'addOwnerWithThreshold(address,uint256)',
         '0x6a761202': 'execTransaction(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,bytes)',
         '0x468721a7': 'execTransactionFromModule(address,uint256,bytes,uint8)',
-        '0x8d80ff0a': 'multiSend(bytes)'
+        '0x8d80ff0a': 'multiSend(bytes)',
+        '0x9fa6dd35': 'delegate(uint256)',
+        '0x4f864df4': undefined, // the old undelegate with three arguments
+        '0x441a3e70': 'withdraw(uint256,uint256)',
+        '0x87517c45': 'approve(address,address,uint160,uint48)',
+        '0x82ad56cb': 'aggregate3((address,bool,bytes)[])'
     })) assert.equal(STANDARD_FUNCTIONS.get(selector)?.format(), signature)
     for (const fragment of STANDARD_FUNCTIONS.values()) assert.ok(fragment.inputs.every(input => input.name), fragment.format())
     assert.equal(describeCall(build('OwnerTransferV7b711143(uint256 x)', ['1'])).status, 'mismatch')
@@ -229,4 +234,25 @@ test('calls inside a call are pointed out', () => {
     assert.deepEqual(call.args.filter(arg => arg.isRaw).map(arg => arg.label), ['data'])
     assert.ok(describeCall(build('multicall(bytes[] data)', [[inner]])).args[0].isRaw)
     assert.ok(!describeCall(build('upgradeToAndCall(address a, bytes b)', [ALICE, '0x'])).args.some(arg => arg.isRaw))
+})
+
+test('a trusted label does not call the recipient of a withdrawal a token', () => {
+    const call = describeCall(build('withdraw(address to, uint256 amount)', [MALLORY, '5']))
+    assert.equal(call.args[0].label, 'tokenOrRecipient')
+})
+
+test('blank characters that Unicode counts as visible are shown as codes', () => {
+    assert.equal(showText('a\u{1D159}b\u{13441}c'), 'a\\u{1d159}b\\u{13441}c')
+})
+
+test('the text on the page stays small', () => {
+    // Every empty list would repeat the whole type
+    const type = '(' + Array(3000).fill('bool').join(',') + ')[][]'
+    const call = describeCall(build('f(' + type + ' x)', [Array(200).fill([])]))
+    assert.equal(call.status, 'verified')
+    assert.equal(call.args.length, 200)
+    assert.ok(call.args.every(arg => arg.type.length <= 101))
+
+    const long = describeCall(build('note(string text)', ['\u200b'.repeat(MAX_SHOWN_TEXT / 8 + 1)]))
+    assert.deepEqual(long, { status: 'large', args: [] })
 })

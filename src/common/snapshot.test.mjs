@@ -4,6 +4,7 @@ import { ethers } from 'ethers'
 import { createSubmitter, loadSnapshot, pollSnapshot } from './snapshot.mjs'
 
 const OWNER = '0x1111111111111111111111111111111111111111'
+const SAFE = '0x2222222222222222222222222222222222222222'
 
 function deferred() {
     let resolve, reject
@@ -22,8 +23,9 @@ function watch(options) {
 }
 
 test('a snapshot carries its own transaction, and the hash is of that transaction', async () => {
-    const transaction = { type: 'simple', to: OWNER, value: ethers.BigNumber.from(5), nonce: 3, data: '' }
+    const transaction = { safeAddress: SAFE, type: 'simple', to: OWNER, value: ethers.BigNumber.from(5), nonce: 3, data: '' }
     const safe = {
+        getAddress: async () => SAFE,
         createTransaction: async ({ safeTransactionData }) => ({ data: safeTransactionData }),
         getTransactionHash: async ({ data }) => 'hash of ' + data.to + ' ' + data.value + ' ' + data.nonce + ' ' + data.data,
         getOwnersWhoApprovedTx: async hash => ['approver of ' + hash],
@@ -35,10 +37,15 @@ test('a snapshot carries its own transaction, and the hash is of that transactio
     const snapshot = await loadSnapshot({ safe, provider, transaction })
     const hash = 'hash of ' + OWNER + ' 5 3 0x'
     assert.equal(snapshot.transaction, transaction)
+    assert.equal(snapshot.safe, safe)
     assert.equal(snapshot.hash, hash)
     assert.equal(snapshot.safeTransaction.data.to, OWNER)
     assert.deepEqual(snapshot.approvers, ['approver of ' + hash])
     assert.deepEqual([snapshot.owners, snapshot.threshold, snapshot.safeNonce, snapshot.signerAddress], [[OWNER], 2, 3, OWNER])
+
+    // The screen still shows a transaction of the other multisig
+    const other = { ...safe, getAddress: async () => OWNER }
+    await assert.rejects(loadSnapshot({ safe: other, provider, transaction }), /another multisig/)
 })
 
 test('results and errors that arrive after stopping are ignored', async () => {
@@ -117,4 +124,14 @@ test('a rejected or reverted submission is reported and can be tried again', asy
     await assert.rejects(submit(async () => { throw new Error('rejected') }), /rejected/)
     await assert.rejects(submit(async () => ({ transactionResponse: { wait: async () => { throw new Error('reverted') } } })), /reverted/)
     assert.equal(await submit(async () => {}), true)
+})
+
+test('a transaction that the wallet sent again with a higher fee counts as sent', async () => {
+    const replaced = (cancelled, status) => async () => ({ transactionResponse: { wait: async () => {
+        throw Object.assign(new Error('transaction was replaced'), { code: 'TRANSACTION_REPLACED', cancelled, receipt: { status } })
+    } } })
+    const submit = createSubmitter()
+    assert.equal(await submit(replaced(false, 1)), true)
+    await assert.rejects(submit(replaced(false, 0)), /replaced/)
+    await assert.rejects(submit(replaced(true, 1)), /replaced/)
 })

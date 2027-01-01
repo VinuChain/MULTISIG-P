@@ -5,6 +5,7 @@ import SimpleTransfer from "./SimpleTransfer"
 import DepositEther from "./DepositEther"
 import { useTransactionHistory } from "@/common/state"
 import { quoteText } from "@/common/calldata.mjs"
+import { createSubmitter } from "@/common/snapshot.mjs"
 import { MAX_TRANSACTION_SIZE, isSameAddress, parseTransaction } from "@/common/transaction.mjs"
 
 import config from "@/config"
@@ -12,6 +13,8 @@ import config from "@/config"
 export default function TransactionManager ({ safe, setError, provider }) {
     const [transaction, setTransaction] = useState(null)
     const isOpen = useRef(false)
+    const [submit] = useState(createSubmitter)
+    const [isSubmitting, setIsSubmitting] = useState(false)
     const [showChoice, setShowChoice] = useState('none')
     const [callChoice, setCallChoice] = useState('none')
     const [success, setSuccess] = useState(false)
@@ -76,7 +79,7 @@ export default function TransactionManager ({ safe, setError, provider }) {
     return (
         <div>
             { transaction ? <div>
-                    <ExecuteTransaction provider={provider} safe={safe} transaction={transaction} setError={setError} />
+                    <ExecuteTransaction provider={provider} safe={safe} transaction={transaction} setError={setError} submit={submit} isSubmitting={isSubmitting} setIsSubmitting={setIsSubmitting} />
                     <button className="button" onClick={closeTransaction}>Back to Transaction Selection</button>
                 </div> : <div>
                     <p>You are currently connected to the multisig. To execute a transaction, you can either build a new transaction or load an existing transaction from a file.</p>

@@ -1,6 +1,6 @@
 import Safe from '@safe-global/protocol-kit'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import config from "../config.json"
 
@@ -8,17 +8,21 @@ import { useMultisigHistory } from '@/common/state'
 
 export default function SafeConnector ({ ethAdapter, setSafe, setError}) {
     const [safeAddress, setSafeAddress] = useState('')
+    const lastRequest = useRef(0)
     const { multisigHistory, addToMultisigHistory, removeFromMultisigHistory } = useMultisigHistory()
 
     async function connect(addressOverride) {
+        const request = ++lastRequest.current
         try {
             const address = addressOverride || safeAddress
             const safe = await Safe.create({ ethAdapter, safeAddress: address, contractNetworks : config.safeConfig })
+            // The user has chosen another one in the meantime
+            if (request !== lastRequest.current) return
             setSafe(safe)
             setError(null)
             addToMultisigHistory(address)
         } catch (e) {
-            setError(e)
+            if (request === lastRequest.current) setError(e)
         }
     }
 

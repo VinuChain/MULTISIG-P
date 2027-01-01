@@ -2,8 +2,9 @@ import { ethers } from 'ethers'
 
 // Escapes characters that are invisible, that look like a space or that reorder or cover the text around them.
 // Runs of spaces are escaped too, because they could push text to a new line that looks like one of ours.
+// The characters given by number are drawn as a blank, although Unicode does not say so.
 export function showText(text) {
-    return String(text).replace(/(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]|\p{M}{3,}| {2,}/gu, match =>
+    return String(text).replace(/(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800\u{1D159}\u{13441}]|\p{M}{3,}| {2,}/gu, match =>
         [...match].map(char => '\\u{' + char.codePointAt(0).toString(16) + '}').join(''))
 }
 
@@ -14,7 +15,8 @@ export function quoteText(text, maxLength = 100) {
 }
 
 // Well-known functions that move funds or control, and the ones that manage VinuSwap. Different functions can share a selector, so a file that
-// gives one of these selectors another name is refused. The argument names here are trusted.
+// gives one of these selectors another name is refused. The argument names here are trusted, so they must fit every contract that has
+// the function.
 export const STANDARD_FUNCTIONS = new Map(Object.values(new ethers.utils.Interface([
     // ERC-20, ERC-721 and ERC-1155
     'function transfer(address to, uint256 amount)',
@@ -37,15 +39,35 @@ export const STANDARD_FUNCTIONS = new Map(Object.values(new ethers.utils.Interfa
     // Wrapped tokens and vaults
     'function deposit()',
     'function withdraw()',
-    'function withdraw(uint256 amount)',
-    'function withdraw(address token, uint256 amount)',
+    'function withdraw(uint256 amountOrId)',
+    'function withdraw(address tokenOrRecipient, uint256 amount)',
     'function withdrawTo(address to, uint256 amount)',
     'function emergencyWithdraw()',
-    'function emergencyWithdraw(uint256 id)',
-    'function deposit(uint256 assets, address receiver)',
+    'function emergencyWithdraw(uint256 amountOrId)',
+    'function deposit(uint256 assetsOrId, address receiver)',
     'function withdraw(uint256 assets, address receiver, address owner)',
     'function redeem(uint256 shares, address receiver, address owner)',
+    'function deposit(uint256 amountOrId)',
+    'function mint(uint256 amountOrId)',
+    'function mint(uint256 shares, address receiver)',
+    'function withdraw(address tokenOrRecipient, uint256 amount, address tokenOrRecipient2)',
+    'function approve(address token, address spender, uint160 amount, uint48 expiration)',
+    'function delegate(address delegatee)',
+    // Staking
+    'function delegate(uint256 toValidatorID)',
+    'function undelegate(uint256 toValidatorID, uint256 amount)',
+    'function withdraw(uint256 firstValue, uint256 secondValue)',
+    'function claimRewards(uint256 validatorOrId)',
+    'function restakeRewards(uint256 toValidatorID)',
+    'function lockStake(uint256 toValidatorID, uint256 lockupDuration, uint256 amount)',
+    'function unlockStake(uint256 toValidatorID, uint256 amount)',
+    'function stake()',
+    'function stake(uint256 amountOrId)',
+    'function unstake(uint256 amountOrId)',
     // Ownership and roles
+    'function initialize(address ownerOrOther)',
+    'function setRoleAdmin(bytes32 role, bytes32 adminRole)',
+    'function rollbackDefaultAdminDelay()',
     'function transferOwnership(address newOwner)',
     'function renounceOwnership()',
     'function acceptOwnership()',
@@ -82,11 +104,17 @@ export const STANDARD_FUNCTIONS = new Map(Object.values(new ethers.utils.Interfa
     'function executeBatch(address[] to, uint256[] values, bytes[] data, bytes32 predecessor, bytes32 salt)',
     'function schedule(address to, uint256 value, bytes data, bytes32 predecessor, bytes32 salt, uint256 delay)',
     'function scheduleBatch(address[] to, uint256[] values, bytes[] data, bytes32 predecessor, bytes32 salt, uint256 delay)',
+    'function executeBatch(address[] to, uint256[] values, bytes[] data)',
+    'function aggregate(tuple(address to, bytes data)[] calls)',
+    'function aggregate3(tuple(address to, bool allowFailure, bytes data)[] calls)',
+    'function aggregate3Value(tuple(address to, bool allowFailure, uint256 value, bytes data)[] calls)',
+    'function multicall(bytes32 previousBlockhash, bytes[] data)',
     'function cancel(bytes32 id)',
     'function updateDelay(uint256 newDelay)',
     'function multicall(bytes[] data)',
     'function multicall(uint256 deadline, bytes[] data)',
     // VinuSwap management
+    'function enableFeeAmount(uint24 fee, int24 tickSpacing)',
     'function setDefaultFeeManager(address newFeeManager)',
     'function setDefaultFeeManager(address factory, address newFeeManager)',
     'function setDefaultTickSpacing(address factory, uint24 fee, int24 tickSpacing)',
@@ -108,6 +136,7 @@ export const STANDARD_FUNCTIONS = new Map(Object.values(new ethers.utils.Interfa
     'function disableModule(address prevModule, address module)',
     'function setFallbackHandler(address handler)',
     'function setGuard(address guard)',
+    'function setModuleGuard(address moduleGuard)',
     'function approveHash(bytes32 hashToApprove)',
     'function execTransaction(address to, uint256 value, bytes data, uint8 operation, uint256 safeTxGas, uint256 baseGas, uint256 gasPrice, address gasToken, address refundReceiver, bytes signatures)',
     'function multiSend(bytes transactions)'
@@ -157,12 +186,24 @@ export function parseInput(param, value) {
     return value
 }
 
+// What the page can lay out quickly, in characters
+export const MAX_SHOWN_TEXT = 1000000
+
+const shownTypes = new WeakMap()
+function showType(param) {
+    if (!shownTypes.has(param)) {
+        const type = param.format()
+        shownTypes.set(param, showText(type.length > 100 ? type.slice(0, 100) + '…' : type))
+    }
+    return shownTypes.get(param)
+}
+
 const OPERATIONS = { 0: ' (call)', 1: ' (delegatecall: the called code gets full control)' }
 
 // Returns one line for each simple value, so that text from one value cannot pass for another one.
 // The parts of an array or tuple are numbered: "Argument 1.2" is the second part of argument 1.
 function listValues(param, label, value, isTrusted) {
-    const type = showText(param.format())
+    const type = showType(param)
     if (param.baseType == 'array' || param.baseType == 'tuple') {
         const parts = param.baseType == 'tuple' ? param.components : value.map(() => param.arrayChildren)
         if (value.length !== parts.length) throw new Error('Wrong number of tuple values')
@@ -184,6 +225,7 @@ function listValues(param, label, value, isTrusted) {
 //   verified: the file's text and `data` describe the same call
 //   mismatch: they describe different calls, or `data` is malformed
 //   unknown:  there is no usable description to check `data` against
+//   large:    it is too long to show
 // Only a verified call may be signed.
 export function describeCall({ data, functionName, inputInfo }) {
     const mismatch = { status: 'mismatch', args: [] }
@@ -213,18 +255,17 @@ export function describeCall({ data, functionName, inputInfo }) {
         const decoded = contractInterface.decodeFunctionData(fragment, calldata)
         if (decoded.length !== fragment.inputs.length) return mismatch
 
-        return {
-            status: 'verified',
-            functionName: showText(fragment.format()),
-            selector,
-            isStandard: Boolean(standard),
-            args: fragment.inputs.flatMap((input, i) => {
-                const { name } = inputInfo[i]
-                const claimedName = !standard && typeof name == 'string' && /^[A-Za-z_$][\w$]{0,63}$/.test(name) ? name : null
-                const label = standard ? standard.inputs[i].name : 'Argument ' + (i + 1)
-                return listValues(input, label, decoded[i], Boolean(standard)).map(line => ({ ...line, claimedName }))
-            })
-        }
+        const shownName = showText(fragment.format())
+        const args = fragment.inputs.flatMap((input, i) => {
+            const { name } = inputInfo[i]
+            const claimedName = !standard && typeof name == 'string' && /^[A-Za-z_$][\w$]{0,63}$/.test(name) ? name : null
+            const label = standard ? standard.inputs[i].name : 'Argument ' + (i + 1)
+            return listValues(input, label, decoded[i], Boolean(standard)).map(line => ({ ...line, claimedName }))
+        })
+        const length = args.reduce((sum, { label, type, value }) => sum + label.length + type.length + value.length, shownName.length)
+        if (length > MAX_SHOWN_TEXT) return { status: 'large', args: [] }
+
+        return { status: 'verified', functionName: shownName, selector, isStandard: Boolean(standard), args }
     } catch {
         return mismatch
     }

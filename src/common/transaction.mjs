@@ -2,7 +2,7 @@ import { ethers } from 'ethers'
 
 const INVALID = 'Invalid transaction file: '
 
-// Large enough for any call the network accepts in practice, small enough to check quickly
+// In bytes. Large enough for any call the network accepts in practice, small enough to check quickly
 export const MAX_TRANSACTION_SIZE = 300000
 const MAX_DEPTH = 16
 
@@ -75,7 +75,7 @@ export function parseTransaction(raw, { safeAddress, schemaVersion }) {
         safeAddress: ownSafe,
         version: raw.version
     }
-    if (JSON.stringify(transaction).length > MAX_TRANSACTION_SIZE) throw new Error('This transaction is too large.')
+    if (new TextEncoder().encode(JSON.stringify(transaction)).length > MAX_TRANSACTION_SIZE) throw new Error('This transaction is too large.')
     return transaction
 }
 
