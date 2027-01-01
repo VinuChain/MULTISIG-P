@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ethers } from 'ethers'
 import { describeCall, parseInput } from './calldata.mjs'
-import { MAX_TRANSACTION_SIZE, compareNonce, getNextAction, parseTransaction, toSafeTransactionData } from './transaction.mjs'
+import { MAX_TRANSACTION_SIZE, compareNonce, getNextAction, isSameAddress, parseTransaction, toSafeTransactionData } from './transaction.mjs'
 
 const SAFE = ethers.utils.getAddress('0x000000000000000000000000000000000000cafe')
 const TOKEN = ethers.utils.getAddress('0x000000000000000000000000000000000000beef')
@@ -176,4 +176,15 @@ test('nonces are compared, 0 included', () => {
     assert.equal(compareNonce(0, 0), 'next')
     assert.equal(compareNonce(0, 1), 'used')
     assert.equal(compareNonce(5, 3), 'future')
+})
+
+test('addresses match in every form ethers accepts, and damaged ones never do', () => {
+    const address = ethers.utils.getAddress('0xabcdefabcdefabcdefabcdefabcdefabcdefabcd')
+    for (const form of [address, address.toLowerCase(), address.slice(2).toLowerCase(), ethers.utils.getIcapAddress(address)]) {
+        assert.equal(isSameAddress(form, address), true, form)
+    }
+    for (const other of [undefined, null, '', 5, {}, '0x1111111111111111111111111111111111111111']) {
+        assert.equal(isSameAddress(other, address), false)
+    }
+    assert.equal(isSameAddress('', ''), false)
 })

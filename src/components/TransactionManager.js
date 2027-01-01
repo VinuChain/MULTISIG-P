@@ -1,16 +1,17 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import ExecuteTransaction from "./ExecuteTransaction"
 import ContractManager from "./ContractManager"
 import SimpleTransfer from "./SimpleTransfer"
 import DepositEther from "./DepositEther"
 import { useTransactionHistory } from "@/common/state"
 import { quoteText } from "@/common/calldata.mjs"
-import { MAX_TRANSACTION_SIZE, parseTransaction } from "@/common/transaction.mjs"
+import { MAX_TRANSACTION_SIZE, isSameAddress, parseTransaction } from "@/common/transaction.mjs"
 
 import config from "@/config"
 
 export default function TransactionManager ({ safe, setError, provider }) {
     const [transaction, setTransaction] = useState(null)
+    const isOpen = useRef(false)
     const [showChoice, setShowChoice] = useState('none')
     const [callChoice, setCallChoice] = useState('none')
     const [success, setSuccess] = useState(false)
@@ -26,12 +27,25 @@ export default function TransactionManager ({ safe, setError, provider }) {
         loadSafeAddress()
     }, [safe])
 
+    function openTransaction(transaction) {
+        isOpen.current = true
+        setTransaction(transaction)
+        setSuccess(false)
+        setError(null)
+    }
+
+    function closeTransaction() {
+        isOpen.current = false
+        setTransaction(null)
+        setError(null)
+    }
+
     async function openNewTransaction(raw) {
         try {
             const transaction = parseTransaction(raw, { safeAddress: await safe.getAddress(), schemaVersion: config.schemaVersion })
             addToTransactionHistory(transaction)
-            setTransaction(transaction)
-            setError(null)
+            // Building or reading can finish after the user opened another transaction. Do not replace that one.
+            if (!isOpen.current) openTransaction(transaction)
         } catch (e) {
             setError(e)
         }
@@ -49,7 +63,7 @@ export default function TransactionManager ({ safe, setError, provider }) {
     }
 
     const relevantCachedTransactions = useMemo(() => transactionHistory
-        .filter(cached => safeAddress && String(cached?.safeAddress).toLowerCase() == safeAddress.toLowerCase())
+        .filter(cached => isSameAddress(cached?.safeAddress, safeAddress))
         .map(cached => {
             try {
                 return { cached, transaction: parseTransaction(cached, { safeAddress, schemaVersion: config.schemaVersion }) }
@@ -62,8 +76,8 @@ export default function TransactionManager ({ safe, setError, provider }) {
     return (
         <div>
             { transaction ? <div>
-                    <ExecuteTransaction provider={provider} safe={safe} transaction={transaction} setSuccess={setSuccess} setError={setError} />
-                    <button className="button" onClick={() => {setTransaction(null); setError(null)}}>Back to Transaction Selection</button>
+                    <ExecuteTransaction provider={provider} safe={safe} transaction={transaction} setError={setError} />
+                    <button className="button" onClick={closeTransaction}>Back to Transaction Selection</button>
                 </div> : <div>
                     <p>You are currently connected to the multisig. To execute a transaction, you can either build a new transaction or load an existing transaction from a file.</p>
                     <p>You can also use this interface to deposit native tokens to the multisig.</p>
@@ -119,7 +133,7 @@ export default function TransactionManager ({ safe, setError, provider }) {
                         return <span key={index}>
                             <p style={{verticalAlign: 'center'}}><bdi dir="ltr">{cached.name ? quoteText(cached.name) : 'N/A'}</bdi></p>
                             {problem && <p>{problem} Build it again to use it.</p>}
-                            {transaction && <button className="button is-success" onClick={() => setTransaction(transaction)}>Use</button>}
+                            {transaction && <button className="button is-success" onClick={() => openTransaction(transaction)}>Use</button>}
                             <button className="button is-warning" onClick={() => removeFromTransactionHistory(cached)}>Remove</button>
                         </span>
                     })}
@@ -133,7 +147,7 @@ export default function TransactionManager ({ safe, setError, provider }) {
                     <button className="delete" aria-label="delete" onClick={() => setSuccess(false)}></button>
                 </div>
                 <div className="message-body">
-                    Transaction successfully executed!
+                    Your deposit to the multisig was successful.
                 </div>
                 </article>
             }

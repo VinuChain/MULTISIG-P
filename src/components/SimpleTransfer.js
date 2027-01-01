@@ -9,29 +9,25 @@ export default function SimpleTransfer({ safe, setTransaction, setError }) {
     const [transactionName, setTransactionName] = useState('')
 
     async function buildTransaction() {
-        let amount
         try {
-            amount = ethers.utils.parseEther(value)
+            const nonce = await safe.getNonce()
+            await setTransaction({
+                to,
+                value: ethers.utils.parseEther(value),
+                inputInfo : null,
+                functionName : 'transfer',
+                nonce,
+                data: '',
+                type : 'simple',
+                name : transactionName || ('transfer_' + to + '_' + nonce),
+                safeAddress: await safe.getAddress(),
+                version : config.schemaVersion
+            })
         } catch (e) {
             setError(e)
-            return
         }
-
-        const nonce = await safe.getNonce()
-        const transaction = {
-            to,
-            value: amount,
-            inputInfo : null,
-            functionName : 'transfer',
-            nonce,
-            data: '',
-            type : 'simple',
-            name : transactionName || ('transfer_' + to + '_' + nonce),
-            safeAddress: await safe.getAddress(),
-            version : config.schemaVersion
-        }
-        setTransaction(transaction)
     }
+
     return <div>
         <label htmlFor="to">To</label>
         <input className="input" type="text" id="to" value={to} onChange={e => setTo(e.target.value)} />

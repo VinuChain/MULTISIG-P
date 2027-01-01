@@ -1,5 +1,6 @@
 import { describeCall, quoteText, showText } from "@/common/calldata.mjs"
-import { compareNonce, getNextAction, toSafeTransactionData } from "@/common/transaction.mjs"
+import { createSubmitter, loadSnapshot, pollSnapshot } from "@/common/snapshot.mjs"
+import { compareNonce, getNextAction } from "@/common/transaction.mjs"
 import { maybeFormatEther } from "@/common/utils"
 import { useEffect, useMemo, useState } from "react"
 
@@ -8,106 +9,60 @@ function formatTransactionFilename(transaction) {
 }
 
 export default function ExecuteTransaction({ safe, provider, transaction: transactionInfo, setError }) {
-    const [safeTransaction, setSafeTransaction] = useState(null)
-    const [threshold, setThreshold] = useState(null)
-    const [owners, setOwners] = useState(null)
-    const [transactionHash, setTransactionHash] = useState(null)
-    const [approvers, setApprovers] = useState([])
-    const [signerAddress, setSignerAddress] = useState(null)
-    const [safeNonce, setSafeNonce] = useState(null)
-
-    async function updateTransactionFields() {
-        if (!transactionInfo) return
-
-        try {
-            const newSafeTransaction = await safe.createTransaction({safeTransactionData: toSafeTransactionData(transactionInfo)})
-            setSafeTransaction(newSafeTransaction)
-
-            const safeTxHash = await safe.getTransactionHash(newSafeTransaction)
-            setTransactionHash(safeTxHash)
-
-            const newApprovers = await safe.getOwnersWhoApprovedTx(safeTxHash)
-            setApprovers(newApprovers)
-
-            setOwners(await safe.getOwners())
-
-            const newThreshold = await safe.getThreshold()
-            setThreshold(newThreshold)
-        } catch (e) {
-            setError(e)
-        }
-    }
-
-    async function updateNonce() {
-        if (!safe) return
-
-        try {
-            setSafeNonce(await safe.getNonce())
-        } catch (e) {
-            setError(e)
-        }
-    }
+    const [snapshot, setSnapshot] = useState(null)
+    const [refreshes, setRefreshes] = useState(0)
+    const [isSubmitting, setIsSubmitting] = useState(false)
+    const [submit] = useState(createSubmitter)
 
     useEffect(() => {
-        updateTransactionFields()
-        updateNonce()
-    }, [safe, transactionInfo])
-
-    async function updateSignerAddress() {
-        const signer = await provider.getSigner()
-        setSignerAddress(await signer.getAddress())
-    }
-
-    useEffect(() => {
-        updateSignerAddress()
-    }, [provider])
-
-    useEffect(() => {
-        const interval = setInterval(async () => {
-            await Promise.all([updateTransactionFields(), updateNonce()])
-        }, 3000)
-        return () => clearInterval(interval)
-      }, [])
+        let hasFailed = false
+        setSnapshot(null)
+        return pollSnapshot({
+            load: () => loadSnapshot({ safe, provider, transaction: transactionInfo }),
+            onSnapshot: newSnapshot => {
+                setSnapshot(newSnapshot)
+                if (newSnapshot && hasFailed) {
+                    hasFailed = false
+                    setError(null)
+                }
+            },
+            onError: e => {
+                hasFailed = true
+                setError(e)
+            }
+        })
+    }, [safe, provider, transactionInfo, refreshes, setError])
 
     // The screen redraws every 3 seconds, so decode only when the transaction changes.
     const call = useMemo(() => transactionInfo.type == 'contract' ? describeCall(transactionInfo) : null, [transactionInfo])
-    const action = getNextAction({
-        transaction: transactionInfo,
-        call,
-        isReady: Boolean(safeTransaction),
-        signerAddress,
-        approvers,
-        owners,
-        threshold,
-        safeNonce
-    })
+    const isReady = snapshot?.transaction === transactionInfo
+    const { hash, approvers = [], owners, threshold, safeNonce = null, signerAddress, safeTransaction } = isReady ? snapshot : {}
+    const action = getNextAction({ transaction: transactionInfo, call, isReady, signerAddress, approvers, owners, threshold, safeNonce })
     const nonceState = compareNonce(transactionInfo.nonce, safeNonce)
 
-    async function signOnChain () {
-        if (action != 'sign') return
+    async function run(send) {
         setError(null)
+        setIsSubmitting(true)
         try {
-            const transactionHash = await safe.getTransactionHash(safeTransaction)
-            await safe.approveTransactionHash(transactionHash)
-            const newApprovers = await safe.getOwnersWhoApprovedTx(transactionHash)
-            setApprovers(newApprovers)
-            setError(null)
+            if (!await submit(send)) return
+            // No other action until the new state is known
+            setSnapshot(null)
+            setRefreshes(count => count + 1)
         } catch (e) {
             console.log(e)
             setError(e)
         }
+        setIsSubmitting(false)
+    }
+
+    async function signOnChain () {
+        if (action != 'sign') return
+        await run(() => safe.approveTransactionHash(hash))
     }
 
     async function execute() {
         if (action != 'execute') return
-
-        try {
-            await safe.executeTransaction(safeTransaction)
-            setError(null)
-        } catch (e) {
-            console.log(e)
-            setError(e)
-        }
+        await run(() => safe.executeTransaction(safeTransaction))
     }
 
     return (
@@ -119,7 +74,7 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
                 <p>Tokens with transaction (VC): {maybeFormatEther(transactionInfo.value)}</p>
                 <p>To: {transactionInfo.to}</p>
                 <p>Nonce: {transactionInfo.nonce}</p>
-                <p>Hash: {transactionHash}</p>
+                <p>Hash: {hash}</p>
                 {nonceState == 'used' && <p>Safe nonce is higher than transaction nonce. Either the transaction has been executed or another transaction with the same nonce took its place.</p>}
                 {nonceState == 'future' && <p className="notification is-warning">This transaction can only be executed after the multisig has used every nonce from {safeNonce} to {transactionInfo.nonce - 1}.</p>}
                 {(nonceState == 'next' || nonceState == 'future') && <p>Signers: {approvers.join(', ') + ' (' + approvers.length + '/' + threshold + ')'}</p>}
@@ -147,16 +102,17 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
             {action == 'signed' && <p>You have already signed this transaction. Export the transaction and send it to the other members of the multisig.</p>}
             {action == 'sign' && <div>
                 <p>You can now sign the transaction.</p>
-                <button className="button is-primary" onClick={signOnChain}>Sign On-Chain</button>
+                <button className="button is-primary" disabled={isSubmitting} onClick={signOnChain}>Sign On-Chain</button>
             </div>}
             {action == 'execute' && <div>
                 <p>There are enough signatures to execute the transaction.</p>
-                <p className="is-info">Note: Executing the transaction counts as signing it.</p>
-                <button className="button is-primary" onClick={execute}>Execute</button>
+                {approvers.length < threshold && <p className="is-info">Note: Executing the transaction counts as signing it.</p>}
+                <button className="button is-primary" disabled={isSubmitting} onClick={execute}>Execute</button>
             </div>}
             {action == 'waiting' && <p>There are enough signatures. You can execute this transaction once the multisig has used the earlier nonces.</p>}
             {action == 'not-owner' && <p>This transaction needs more signatures, and the connected account is not an owner of the multisig.</p>}
-            {action == 'unavailable' && <p className="is-error">Error interfacing with the multisig.</p>}
+            {isSubmitting && <p>Confirm the request in your wallet, then wait until it is mined.</p>}
+            {action == 'unavailable' && <p>Waiting for the multisig and the wallet to answer.</p>}
 
             {action != 'blocked' && <a className="button" download={formatTransactionFilename(transactionInfo)} href={'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(transactionInfo))}>Export Transaction</a>}
 

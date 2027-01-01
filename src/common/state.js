@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { atom, useRecoilState } from 'recoil'
 import { recoilPersist } from 'recoil-persist'
 
@@ -16,33 +17,23 @@ const transactionHistoryState = atom({
     effects_UNSTABLE: [persistAtom],
 })
 
+// Stored data can be damaged
+const toList = value => Array.isArray(value) ? value : []
+
+// The updates below use the current list, because others may have changed it since the last render.
 function useMultisigHistory() {
     const [multisigHistory, setMultisigHistory] = useRecoilState(multisigHistoryState)
 
     function removeFromMultisigHistory(address) {
-        const index = multisigHistory.indexOf(address)
-        if (index > -1) {
-            let newHistory = [...multisigHistory]
-            newHistory.splice(index, 1)
-            setMultisigHistory(newHistory)
-        }
+        setMultisigHistory(current => toList(current).filter(other => other !== address))
     }
 
     function addToMultisigHistory(address) {
-        // If it exists, remove from history
-        const index = multisigHistory.indexOf(address)
-        let newHistory = [...multisigHistory]
-        if (index > -1) {
-            newHistory.splice(index, 1)
-        }
-
-        // Add to history
-        newHistory.unshift(address)
-        setMultisigHistory(newHistory)
+        setMultisigHistory(current => [address, ...toList(current).filter(other => other !== address)])
     }
 
     return {
-        multisigHistory,
+        multisigHistory: toList(multisigHistory),
         addToMultisigHistory,
         removeFromMultisigHistory
     }
@@ -52,20 +43,15 @@ function useTransactionHistory() {
     const [transactionHistory, setTransactionHistory] = useRecoilState(transactionHistoryState)
 
     function addToTransactionHistory(transaction) {
-        setTransactionHistory([transaction, ...transactionHistory])
+        setTransactionHistory(current => [transaction, ...toList(current)])
     }
 
     function removeFromTransactionHistory(transaction) {
-        const index = transactionHistory.indexOf(transaction)
-        if (index > -1) {
-            let newHistory = [...transactionHistory]
-            newHistory.splice(index, 1)
-            setTransactionHistory(newHistory)
-        }
+        setTransactionHistory(current => toList(current).filter(other => other !== transaction))
     }
 
     return {
-        transactionHistory,
+        transactionHistory: useMemo(() => toList(transactionHistory), [transactionHistory]),
         addToTransactionHistory,
         removeFromTransactionHistory
     }

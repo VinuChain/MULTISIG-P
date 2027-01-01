@@ -120,6 +120,15 @@ function isRealType(param) {
     return Boolean(param.type)
 }
 
+// JSON.parse would round large and fractional numbers, so whole numbers are quoted first and others are refused.
+function parseList(text) {
+    return JSON.parse(text.replace(/"(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*/g, token => {
+        if (token[0] == '"') return token
+        if (!/^-?\d+$/.test(token)) throw new Error('Not a whole number')
+        return '"' + token + '"'
+    }))
+}
+
 // Converts what a person typed, or what a transaction file holds, to the value that gets encoded.
 // Arrays and tuples are typed as JSON.
 export function parseInput(param, value) {
@@ -127,9 +136,9 @@ export function parseInput(param, value) {
         let items = value
         if (typeof value == 'string') {
             try {
-                items = JSON.parse(value)
+                items = parseList(value)
             } catch {
-                throw new Error('Write ' + param.format() + ' as a JSON list, such as ["1", "2"].')
+                throw new Error('Write ' + param.format() + ' as a JSON list of whole numbers or quoted texts, such as [1, 2] or ["a", "b"].')
             }
         }
         const length = param.baseType == 'tuple' ? param.components.length : param.arrayLength
@@ -139,11 +148,10 @@ export function parseInput(param, value) {
         return items.map((item, i) => parseInput(param.baseType == 'tuple' ? param.components[i] : param.arrayChildren, item))
     }
     if (param.type == 'bool') {
-        const text = String(value).trim()
+        const text = typeof value == 'boolean' ? String(value) : typeof value == 'string' ? value.trim() : ''
         if (text != 'true' && text != 'false') throw new Error('A bool must be true or false.')
         return text == 'true'
     }
-    // JSON numbers above 2^53 have already lost digits.
     if (/^u?int/.test(param.type) && Number.isSafeInteger(value)) return String(value)
     if (typeof value != 'string') throw new Error('Put the ' + param.format() + ' value in quotes.')
     return value

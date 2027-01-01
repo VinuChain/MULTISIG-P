@@ -36,55 +36,37 @@ export default function TransactionBuilder ( { contract, setTransaction, safe, s
     }
 
     async function buildTransaction() {
-        let encodedTransaction = null
-        let values = []
-        let amount
-
         try {
-            values = functions[chosenFunction].inputs.map((input, i) => parseInput(input, inputs[i]))
-            encodedTransaction = contract.interface.encodeFunctionData(chosenFunction, values)
-            amount = ethers.utils.parseEther(value)
-            setError(null)
+            const { inputs: params } = functions[chosenFunction]
+            const values = params.map((input, i) => parseInput(input, inputs[i]))
+            const nonce = await safe.getNonce()
+
+            await setTransaction({
+                to : contract.address,
+                value : ethers.utils.parseEther(value),
+                inputInfo : params.map(({ name, type }, i) => ({ name, type, value: values[i] })),
+                functionName : chosenFunction,
+                nonce,
+                data: contract.interface.encodeFunctionData(chosenFunction, values),
+                name : transactionName || (chosenFunction + '_' + nonce),
+                type : 'contract',
+                safeAddress: await safe.getAddress(),
+                version : config.schemaVersion
+            })
         } catch (e) {
             setError(e)
-            return
         }
-
-        const inputInfo = []
-        for (let i = 0; i < inputs.length; i++) {
-            inputInfo.push({
-                'name': functions[chosenFunction].inputs[i].name,
-                'type': functions[chosenFunction].inputs[i].type,
-                'value': values[i]
-            })
-        }
-
-        const nonce = await safe.getNonce()
-
-        const transaction = {
-            to : contract.address,
-            value : amount,
-            inputInfo,
-            functionName : chosenFunction,
-            nonce,
-            data: encodedTransaction,
-            name : transactionName || (chosenFunction + '_' + nonce),
-            type : 'contract',
-            safeAddress: await safe.getAddress(),
-            version : config.schemaVersion
-        }
-
-        setTransaction(transaction)
     }
 
     return (
         <div>
             <p className="is-success">ABI loaded successfully. Choose the function to call.</p>
             
-            <p className="is-warning">Note: All numerical values (except transaction value) must be inserted in integer format! Write arrays and tuples as JSON lists, with large numbers in quotes, such as [&quot;1&quot;, &quot;2&quot;].</p>
+            <p className="is-warning">Note: All numerical values (except transaction value) must be inserted in integer format! Write arrays and tuples as JSON lists, such as [1, 2] or [&quot;a&quot;, &quot;b&quot;].</p>
             <select className="select" onChange={e => setChosenFunction(e.target.value)} value={chosenFunction}>
                 {choices.map(funcName => <option key={funcName} value={funcName}>{funcName}</option>)}
             </select>
+            {choices.length == 0 && <p>This contract has no function that can be called.</p>}
             {chosenFunction && <div>
                 <div className="box">
                     {functions[chosenFunction].inputs.map((input, i) =>

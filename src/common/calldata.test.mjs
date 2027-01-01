@@ -162,7 +162,13 @@ test('typed values are converted strictly', () => {
 
     assert.deepEqual(parseInput(param('uint256[]'), '[1, "20000000000000000000"]'), ['1', '20000000000000000000'])
     assert.deepEqual(parseInput(param('tuple(address who, bool on)[]'), '[["' + ALICE + '", "false"]]'), [[ALICE, false]])
-    assert.throws(() => parseInput(param('uint256[]'), '[20000000000000000000]'), /quotes/)
+    assert.deepEqual(parseInput(param('uint256[]'), '[20000000000000000001, -7]'), ['20000000000000000001', '-7'])
+    assert.deepEqual(parseInput(param('string[]'), '["1.5, \\"2e3\\" ", "7"]'), ['1.5, "2e3" ', '7'])
+    for (const list of ['[1.1]', '[1.0000000000000000001]', '[1e3]', '[1e-325]', '[1-2]', '[0x10]']) {
+        assert.throws(() => parseInput(param('uint256[]'), list), /whole numbers/, list)
+    }
+    for (const value of [[false], ['true'], 1, null]) assert.throws(() => parseInput(param('bool'), value), /true or false/)
+    assert.throws(() => parseInput(param('bool[]'), '[[false]]'), /true or false/)
     assert.throws(() => parseInput(param('uint256[2]'), '[1]'), /Wrong number/)
     assert.throws(() => parseInput(param('uint256[]'), '1, 2'), /JSON list/)
     assert.throws(() => parseInput(param('uint256[]'), '{"length": 5}'), /Wrong number/)

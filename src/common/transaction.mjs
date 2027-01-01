@@ -13,6 +13,15 @@ function toAddress(value, field) {
     throw new Error(INVALID + field + ' is not an address.')
 }
 
+// Compares addresses in any form that ethers accepts
+export function isSameAddress(a, b) {
+    try {
+        return ethers.utils.getAddress(a) === ethers.utils.getAddress(b)
+    } catch {
+        return false
+    }
+}
+
 // Copies an argument value as plain text, numbers, booleans and lists
 function copyValue(value, depth = 0) {
     if (typeof value == 'string' || typeof value == 'boolean' || Number.isSafeInteger(value)) return value
