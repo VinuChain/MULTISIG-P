@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ethers } from 'ethers'
-import { describeCall, parseInput, quoteText, showText } from './calldata.mjs'
+import { STANDARD_FUNCTIONS, describeCall, parseInput, quoteText, showText } from './calldata.mjs'
 
 const ALICE = '0x00000000000000000000000000000000000a11ce'
 const MALLORY = '0x0000000000000000000000000000000000000bad'
@@ -25,8 +25,8 @@ test('an honest file is verified and shows the decoded arguments', () => {
         selector: '0xa9059cbb',
         isStandard: true,
         args: [
-            { label: 'to', claimedName: null, type: 'address', value: ethers.utils.getAddress(ALICE) },
-            { label: 'amount', claimedName: null, type: 'uint256', value: '1000' }
+            { label: 'to', claimedName: null, type: 'address', value: ethers.utils.getAddress(ALICE), isRaw: false },
+            { label: 'amount', claimedName: null, type: 'uint256', value: '1000', isRaw: false }
         ]
     })
 })
@@ -37,9 +37,9 @@ test('honest files with other argument types are verified', () => {
         ['setName(string name)', ['a "b"'], ['"a \\"b\\""']],
         ['setFlag(bool on)', [true], ['true']],
         ['run(bytes payload)', ['0xABCD'], ['0xabcd']],
-        ['setNames(string[] names)', [[ALICE, 'a\u202eb']], ['["' + ALICE + '", "a\\u{202e}b"]']],
-        ['batch(uint256[] ids)', [['1', '2']], ['[1, 2]']],
-        ['set((uint256 id, address who) item)', [['7', MALLORY]], ['[7, ' + ethers.utils.getAddress(MALLORY) + ']']]
+        ['setNames(string[] names)', [[ALICE, 'a\u202eb']], ['"' + ALICE + '"', '"a\\u{202e}b"']],
+        ['batch(uint256[] ids)', [['1', '2']], ['1', '2']],
+        ['set((uint256 id, address who) item)', [['7', MALLORY]], ['7', ethers.utils.getAddress(MALLORY)]]
     ]) {
         const call = describeCall(build(signature, values))
         assert.equal(call.status, 'verified', signature)
@@ -63,7 +63,7 @@ test('text from the file cannot pose as part of the call', () => {
 
     const tuple = build('exec((address,uint256) x)', [[MALLORY, '1']])
     tuple.functionName = 'exec(address(address,uint256) x)'
-    assert.equal(describeCall(tuple).args[0].type, '(address,uint256)')
+    assert.deepEqual(describeCall(tuple).args.map(arg => arg.type), ['address', 'uint256'])
 })
 
 test('a file whose arguments differ from the calldata is a mismatch', () => {
@@ -176,4 +176,51 @@ test('hidden and space-like characters are shown as codes', () => {
     assert.equal(showText('e\u0301'), 'e\u0301')
     assert.equal(showText('e' + '\u0301'.repeat(3)), 'e\\u{301}\\u{301}\\u{301}')
     assert.equal(quoteText('x'.repeat(200)).length, 103)
+})
+
+test('every simple value gets its own line', () => {
+    const call = describeCall(build('pay((string note, uint256 amount)[] items, uint256[] ids)', [[['\u05d0', '100'], ['b', '5']], []]))
+    assert.deepEqual(call.args.map(arg => [arg.label, arg.type, arg.value]), [
+        ['Argument 1.1.1', 'string', '"\u05d0"'],
+        ['Argument 1.1.2', 'uint256', '100'],
+        ['Argument 1.2.1', 'string', '"b"'],
+        ['Argument 1.2.2', 'uint256', '5'],
+        ['Argument 2', 'uint256[]', 'empty list']
+    ])
+})
+
+test('spaces in a text cannot push it to a new line', () => {
+    const call = describeCall(build('pay(string memo, address to)', ['ok' + ' '.repeat(50) + 'Argument 2 (address): ' + ALICE, MALLORY]))
+    assert.ok(call.args[0].value.startsWith('"ok\\u{20}\\u{20}'))
+    assert.doesNotMatch(call.args[0].value, / {2}/)
+})
+
+test('the list of well-known functions has the expected selectors', () => {
+    for (const [selector, signature] of Object.entries({
+        '0x095ea7b3': 'approve(address,uint256)',
+        '0x23b872dd': 'transferFrom(address,address,uint256)',
+        '0x2e1a7d4d': 'withdraw(uint256)',
+        '0x3ccfd60b': 'withdraw()',
+        '0xf2fde38b': 'transferOwnership(address)',
+        '0x13af4035': 'setOwner(address)',
+        '0x3659cfe6': 'upgradeTo(address)',
+        '0x4f1ef286': 'upgradeToAndCall(address,bytes)',
+        '0x1f931c1c': 'diamondCut((address,uint8,bytes4[])[],address,bytes)',
+        '0xac9650d8': 'multicall(bytes[])',
+        '0x0d582f13': 'addOwnerWithThreshold(address,uint256)',
+        '0x6a761202': 'execTransaction(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,bytes)',
+        '0x468721a7': 'execTransactionFromModule(address,uint256,bytes,uint8)',
+        '0x8d80ff0a': 'multiSend(bytes)'
+    })) assert.equal(STANDARD_FUNCTIONS.get(selector)?.format(), signature)
+    for (const fragment of STANDARD_FUNCTIONS.values()) assert.ok(fragment.inputs.every(input => input.name), fragment.format())
+    assert.equal(describeCall(build('OwnerTransferV7b711143(uint256 x)', ['1'])).status, 'mismatch')
+})
+
+test('calls inside a call are pointed out', () => {
+    const inner = build('transfer(address to, uint256 amount)', [MALLORY, '1']).data
+    const call = describeCall(build('execTransactionFromModule(address to, uint256 value, bytes data, uint8 operation)', [ALICE, '0', inner, '1']))
+    assert.match(call.args.find(arg => arg.label == 'operation').value, /^1 \(delegatecall/)
+    assert.deepEqual(call.args.filter(arg => arg.isRaw).map(arg => arg.label), ['data'])
+    assert.ok(describeCall(build('multicall(bytes[] data)', [[inner]])).args[0].isRaw)
+    assert.ok(!describeCall(build('upgradeToAndCall(address a, bytes b)', [ALICE, '0x'])).args.some(arg => arg.isRaw))
 })

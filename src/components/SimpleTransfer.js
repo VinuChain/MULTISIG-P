@@ -3,16 +3,24 @@ import { useState } from "react"
 
 import config from "@/config"
 
-export default function SimpleTransfer({ safe, setTransaction }) {
+export default function SimpleTransfer({ safe, setTransaction, setError }) {
     const [to, setTo] = useState('')
     const [value, setValue] = useState('0')
     const [transactionName, setTransactionName] = useState('')
 
     async function buildTransaction() {
+        let amount
+        try {
+            amount = ethers.utils.parseEther(value)
+        } catch (e) {
+            setError(e)
+            return
+        }
+
         const nonce = await safe.getNonce()
         const transaction = {
             to,
-            value: ethers.utils.parseEther(value),
+            value: amount,
             inputInfo : null,
             functionName : 'transfer',
             nonce,

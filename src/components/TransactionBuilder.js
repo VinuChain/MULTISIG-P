@@ -12,9 +12,12 @@ export default function TransactionBuilder ( { contract, setTransaction, safe, s
     const [inputs, setInputs] = useState([])
     const [transactionName, setTransactionName] = useState('')
 
+    const functions = contract?.interface?.functions || {}
+    const choices = Object.keys(functions).filter(f => functions[f].stateMutability == 'nonpayable' || functions[f].stateMutability == 'payable')
+
     useEffect(() => {
-        if (!chosenFunction && contract.interface.functions) {
-            setChosenFunction(Object.keys(contract.interface.functions)[0])
+        if (!chosenFunction && choices.length > 0) {
+            setChosenFunction(choices[0])
         }
     }, [contract])
 
@@ -26,8 +29,6 @@ export default function TransactionBuilder ( { contract, setTransaction, safe, s
         }
     }, [chosenFunction])
     
-    const functions = contract?.interface?.functions || {}
-
     function updateInput(i, value) {
         const newInputs = [...inputs]
         newInputs[i] = value
@@ -37,10 +38,12 @@ export default function TransactionBuilder ( { contract, setTransaction, safe, s
     async function buildTransaction() {
         let encodedTransaction = null
         let values = []
+        let amount
 
         try {
             values = functions[chosenFunction].inputs.map((input, i) => parseInput(input, inputs[i]))
             encodedTransaction = contract.interface.encodeFunctionData(chosenFunction, values)
+            amount = ethers.utils.parseEther(value)
             setError(null)
         } catch (e) {
             setError(e)
@@ -60,7 +63,7 @@ export default function TransactionBuilder ( { contract, setTransaction, safe, s
 
         const transaction = {
             to : contract.address,
-            value : ethers.utils.parseEther(value),
+            value : amount,
             inputInfo,
             functionName : chosenFunction,
             nonce,
@@ -80,13 +83,7 @@ export default function TransactionBuilder ( { contract, setTransaction, safe, s
             
             <p className="is-warning">Note: All numerical values (except transaction value) must be inserted in integer format! Write arrays and tuples as JSON lists, with large numbers in quotes, such as [&quot;1&quot;, &quot;2&quot;].</p>
             <select className="select" onChange={e => setChosenFunction(e.target.value)} value={chosenFunction}>
-                {(
-                    Object.keys(functions))
-                        .filter(f => functions[f].stateMutability == 'nonpayable' || functions[f].stateMutability == 'payable')
-                        .map(funcName => (
-                            <option key={funcName} value={funcName}>{funcName}</option>
-                        )
-                )}
+                {choices.map(funcName => <option key={funcName} value={funcName}>{funcName}</option>)}
             </select>
             {chosenFunction && <div>
                 <div className="box">

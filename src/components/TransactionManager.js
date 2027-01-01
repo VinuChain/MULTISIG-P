@@ -5,7 +5,7 @@ import SimpleTransfer from "./SimpleTransfer"
 import DepositEther from "./DepositEther"
 import { useTransactionHistory } from "@/common/state"
 import { quoteText } from "@/common/calldata.mjs"
-import { parseTransaction } from "@/common/transaction.mjs"
+import { MAX_TRANSACTION_SIZE, parseTransaction } from "@/common/transaction.mjs"
 
 import config from "@/config"
 
@@ -40,6 +40,7 @@ export default function TransactionManager ({ safe, setError, provider }) {
     async function handleFileTransactionChange(e) {
         try {
             const file = e.target.files[0]
+            if (file.size > MAX_TRANSACTION_SIZE) throw new Error('This file is too large for a transaction file.')
             const text = await file.text()
             await openNewTransaction(JSON.parse(text))
         } catch (e) {
@@ -92,7 +93,7 @@ export default function TransactionManager ({ safe, setError, provider }) {
                             </select>
                         </div>
                         {callChoice == 'contract' && <ContractManager provider={provider} safe={safe} setTransaction={openNewTransaction} setError={setError} />}
-                        {callChoice == 'transfer' && <SimpleTransfer safe={safe} setTransaction={openNewTransaction} />}
+                        {callChoice == 'transfer' && <SimpleTransfer safe={safe} setTransaction={openNewTransaction} setError={setError} />}
                     </div>}
                     {showChoice == 'transaction' && <div className="file">
                     <label className="file-label">
@@ -116,7 +117,7 @@ export default function TransactionManager ({ safe, setError, provider }) {
                 <div>
                     {relevantCachedTransactions.map(({ cached, transaction, problem }, index) => {
                         return <span key={index}>
-                            <p style={{verticalAlign: 'center'}}>{cached.name ? quoteText(cached.name) : 'N/A'}</p>
+                            <p style={{verticalAlign: 'center'}}><bdi dir="ltr">{cached.name ? quoteText(cached.name) : 'N/A'}</bdi></p>
                             {problem && <p>{problem} Build it again to use it.</p>}
                             {transaction && <button className="button is-success" onClick={() => setTransaction(transaction)}>Use</button>}
                             <button className="button is-warning" onClick={() => removeFromTransactionHistory(cached)}>Remove</button>

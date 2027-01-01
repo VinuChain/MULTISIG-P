@@ -2,11 +2,31 @@ import { ethers } from 'ethers'
 
 const INVALID = 'Invalid transaction file: '
 
+// Large enough for any call the network accepts in practice, small enough to check quickly
+export const MAX_TRANSACTION_SIZE = 300000
+const MAX_DEPTH = 16
+
 function toAddress(value, field) {
     try {
         if (typeof value == 'string') return ethers.utils.getAddress(value)
     } catch {}
     throw new Error(INVALID + field + ' is not an address.')
+}
+
+// Copies an argument value as plain text, numbers, booleans and lists
+function copyValue(value, depth = 0) {
+    if (typeof value == 'string' || typeof value == 'boolean' || Number.isSafeInteger(value)) return value
+    if (Array.isArray(value) && depth < MAX_DEPTH) return value.map(item => copyValue(item, depth + 1))
+    throw new Error(INVALID + 'wrong argument value.')
+}
+
+function copyInputInfo(inputInfo) {
+    if (!Array.isArray(inputInfo)) return undefined
+    return inputInfo.map(input => ({
+        name: typeof input?.name == 'string' ? input.name : '',
+        type: typeof input?.type == 'string' ? input.type : '',
+        value: copyValue(input?.value)
+    }))
 }
 
 // Checks a transaction from a file, the browser's history or the builder, and returns a copy with only the
@@ -34,11 +54,11 @@ export function parseTransaction(raw, { safeAddress, schemaVersion }) {
         throw new Error(INVALID + 'wrong call data.')
     }
 
-    return {
+    const transaction = {
         to: toAddress(raw.to, 'the recipient'),
         value,
-        inputInfo: isContract ? raw.inputInfo : null,
-        functionName: isContract ? raw.functionName : 'transfer',
+        inputInfo: isContract ? copyInputInfo(raw.inputInfo) : null,
+        functionName: isContract ? (typeof raw.functionName == 'string' ? raw.functionName : undefined) : 'transfer',
         nonce: raw.nonce,
         data: isContract ? raw.data : '',
         name: raw.name ?? '',
@@ -46,6 +66,8 @@ export function parseTransaction(raw, { safeAddress, schemaVersion }) {
         safeAddress: ownSafe,
         version: raw.version
     }
+    if (JSON.stringify(transaction).length > MAX_TRANSACTION_SIZE) throw new Error('This transaction is too large.')
+    return transaction
 }
 
 // What the multisig approves. Keep in step with what the review screen shows.

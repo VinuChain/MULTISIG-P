@@ -128,11 +128,13 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
                         <p>Function: {call.functionName}</p>
                         <p>Selector: {call.selector}</p>
                         {call.args.length > 0 && <p>Arguments, read from the call data:</p>}
-                        <ul style={{whiteSpace: 'pre-wrap'}}>
+                        <ul>
                             {call.args.map((arg, i) => (
-                                <li key={i}>{arg.label + ' (' + arg.type + '): ' + arg.value}{arg.claimedName && <em>{' (the file calls it ' + quoteText(arg.claimedName) + ', not checked)'}</em>}</li>
+                                <li key={i}>{arg.label + ' (' + arg.type + '): '}<bdi dir="ltr">{arg.value}</bdi>{arg.claimedName && <em>{' (the file calls it ' + quoteText(arg.claimedName) + ', not checked)'}</em>}</li>
                             ))}
                         </ul>
+                        {call.args.some(arg => arg.isRaw) && <p className="notification is-warning">This call carries raw bytes that are not decoded here. They can contain another call. Decode them before you sign.</p>}
+                        {call.isStandard && <p className="notification is-warning">Check that the address above is the contract you expect, for example the right token. Anyone can deploy a contract with this function.</p>}
                         {!call.isStandard && <p className="notification is-warning">Check this function against the source of the contract at the address above before you sign. The function name comes from the transaction file, and different functions can share the selector {call.selector}.</p>}
                     </>}
                     {call.status == 'mismatch' && <p className="notification is-danger">This transaction cannot be signed here. The function and arguments in the file do not match the call data the multisig would approve. Ask the person who sent the file to build it again.</p>}
@@ -140,7 +142,7 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
                     <p>Call data:</p>
                     <pre style={{whiteSpace: 'pre-wrap', wordBreak: 'break-all'}}>{showText(transactionInfo.data)}</pre>
                 </>}
-                {transactionInfo.name && <p style={{whiteSpace: 'pre-wrap'}}>Name given by the file, not checked: {quoteText(transactionInfo.name)}</p>}
+                {transactionInfo.name && <p>Name given by the file, not checked: <bdi dir="ltr">{quoteText(transactionInfo.name)}</bdi></p>}
             </div>
             {action == 'signed' && <p>You have already signed this transaction. Export the transaction and send it to the other members of the multisig.</p>}
             {action == 'sign' && <div>

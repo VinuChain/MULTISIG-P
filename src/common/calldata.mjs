@@ -1,8 +1,9 @@
 import { ethers } from 'ethers'
 
 // Escapes characters that are invisible, that look like a space or that reorder or cover the text around them.
+// Runs of spaces are escaped too, because they could push text to a new line that looks like one of ours.
 export function showText(text) {
-    return String(text).replace(/(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]|\p{M}{3,}/gu, match =>
+    return String(text).replace(/(?! )[\p{C}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]|\p{M}{3,}| {2,}/gu, match =>
         [...match].map(char => '\\u{' + char.codePointAt(0).toString(16) + '}').join(''))
 }
 
@@ -12,9 +13,9 @@ export function quoteText(text, maxLength = 100) {
     return showText(JSON.stringify(chars.slice(0, maxLength).join('') + (chars.length > maxLength ? '…' : '')))
 }
 
-// Standard functions that move funds or control. Different functions can share a selector, so a file that
+// Well-known functions that move funds or control, and the ones that manage VinuSwap. Different functions can share a selector, so a file that
 // gives one of these selectors another name is refused. The argument names here are trusted.
-const STANDARD_FUNCTIONS = new Map(Object.values(new ethers.utils.Interface([
+export const STANDARD_FUNCTIONS = new Map(Object.values(new ethers.utils.Interface([
     // ERC-20, ERC-721 and ERC-1155
     'function transfer(address to, uint256 amount)',
     'function transferFrom(address from, address to, uint256 amountOrTokenId)',
@@ -27,11 +28,42 @@ const STANDARD_FUNCTIONS = new Map(Object.values(new ethers.utils.Interface([
     'function safeTransferFrom(address from, address to, uint256 tokenId, bytes data)',
     'function safeTransferFrom(address from, address to, uint256 id, uint256 amount, bytes data)',
     'function safeBatchTransferFrom(address from, address to, uint256[] ids, uint256[] amounts, bytes data)',
-    'function mint(address to, uint256 amount)',
+    'function mint(address to, uint256 amountOrTokenId)',
+    'function burn(uint256 amountOrTokenId)',
+    'function burnFrom(address from, uint256 amount)',
+    'function permit(address holder, address spender, uint256 nonce, uint256 expiry, bool allowed, uint8 v, bytes32 r, bytes32 s)',
+    'function approveAndCall(address spender, uint256 amount, bytes data)',
+    'function transferAndCall(address to, uint256 amount, bytes data)',
+    // Wrapped tokens and vaults
+    'function deposit()',
+    'function withdraw()',
+    'function withdraw(uint256 amount)',
+    'function withdraw(address token, uint256 amount)',
+    'function withdrawTo(address to, uint256 amount)',
+    'function emergencyWithdraw()',
+    'function emergencyWithdraw(uint256 id)',
+    'function deposit(uint256 assets, address receiver)',
+    'function withdraw(uint256 assets, address receiver, address owner)',
+    'function redeem(uint256 shares, address receiver, address owner)',
     // Ownership and roles
     'function transferOwnership(address newOwner)',
     'function renounceOwnership()',
     'function acceptOwnership()',
+    'function transferOwnership(address newOwner, bool direct, bool renounce)',
+    'function setOwner(address newOwner)',
+    'function setPendingOwner(address newOwner)',
+    'function setAdmin(address newAdmin)',
+    'function setPendingAdmin(address newAdmin)',
+    'function acceptAdmin()',
+    'function setGovernance(address newGovernance)',
+    'function setMinter(address newMinter)',
+    'function setOperator(address newOperator)',
+    'function beginDefaultAdminTransfer(address newAdmin)',
+    'function cancelDefaultAdminTransfer()',
+    'function acceptDefaultAdminTransfer()',
+    'function changeDefaultAdminDelay(uint48 newDelay)',
+    'function pause()',
+    'function unpause()',
     'function grantRole(bytes32 role, address account)',
     'function revokeRole(bytes32 role, address account)',
     'function renounceRole(bytes32 role, address account)',
@@ -42,7 +74,32 @@ const STANDARD_FUNCTIONS = new Map(Object.values(new ethers.utils.Interface([
     'function upgrade(address proxy, address implementation)',
     'function upgradeAndCall(address proxy, address implementation, bytes data)',
     'function changeProxyAdmin(address proxy, address newAdmin)',
+    'function diamondCut(tuple(address facet, uint8 action, bytes4[] selectors)[] cuts, address init, bytes data)',
+    // Contracts that pass calls on
+    'function execute(address to, uint256 value, bytes data)',
+    'function execute(address to, uint256 value, bytes data, uint8 operation)',
+    'function execute(address to, uint256 value, bytes data, bytes32 predecessor, bytes32 salt)',
+    'function executeBatch(address[] to, uint256[] values, bytes[] data, bytes32 predecessor, bytes32 salt)',
+    'function schedule(address to, uint256 value, bytes data, bytes32 predecessor, bytes32 salt, uint256 delay)',
+    'function scheduleBatch(address[] to, uint256[] values, bytes[] data, bytes32 predecessor, bytes32 salt, uint256 delay)',
+    'function cancel(bytes32 id)',
+    'function updateDelay(uint256 newDelay)',
+    'function multicall(bytes[] data)',
+    'function multicall(uint256 deadline, bytes[] data)',
+    // VinuSwap management
+    'function setDefaultFeeManager(address newFeeManager)',
+    'function setDefaultFeeManager(address factory, address newFeeManager)',
+    'function setDefaultTickSpacing(address factory, uint24 fee, int24 tickSpacing)',
+    'function setFeeManagerOverride(address pool, address newFeeManager)',
+    'function setFeeProtocol(uint8 feeProtocol0, uint8 feeProtocol1)',
+    'function setFeeProtocol(address pool, uint8 feeProtocol0, uint8 feeProtocol1)',
+    'function transferFactoryOwnership(address factory, address newOwner)',
+    'function collectProtocol(address recipient, uint128 amount0, uint128 amount1)',
+    'function collectProtocolFees(address pool, uint128 amount0, uint128 amount1)',
     // The multisig itself
+    'function setup(address[] owners, uint256 threshold, address to, bytes data, address fallbackHandler, address paymentToken, uint256 payment, address paymentReceiver)',
+    'function execTransactionFromModule(address to, uint256 value, bytes data, uint8 operation)',
+    'function execTransactionFromModuleReturnData(address to, uint256 value, bytes data, uint8 operation)',
     'function addOwnerWithThreshold(address owner, uint256 threshold)',
     'function removeOwner(address prevOwner, address owner, uint256 threshold)',
     'function swapOwner(address prevOwner, address oldOwner, address newOwner)',
@@ -92,13 +149,25 @@ export function parseInput(param, value) {
     return value
 }
 
-function formatValue(param, value) {
-    if (param.baseType == 'array') return '[' + value.map(item => formatValue(param.arrayChildren, item)).join(', ') + ']'
-    if (param.baseType == 'tuple') {
-        if (value.length !== param.components.length) throw new Error('Wrong number of tuple values')
-        return '[' + param.components.map((component, i) => formatValue(component, value[i])).join(', ') + ']'
+const OPERATIONS = { 0: ' (call)', 1: ' (delegatecall: the called code gets full control)' }
+
+// Returns one line for each simple value, so that text from one value cannot pass for another one.
+// The parts of an array or tuple are numbered: "Argument 1.2" is the second part of argument 1.
+function listValues(param, label, value, isTrusted) {
+    const type = showText(param.format())
+    if (param.baseType == 'array' || param.baseType == 'tuple') {
+        const parts = param.baseType == 'tuple' ? param.components : value.map(() => param.arrayChildren)
+        if (value.length !== parts.length) throw new Error('Wrong number of tuple values')
+        if (parts.length == 0) return [{ label, type, value: 'empty list', isRaw: false }]
+        return parts.flatMap((part, i) => listValues(part, label + '.' + (i + 1), value[i], isTrusted))
     }
-    return showText(param.type == 'string' ? JSON.stringify(value) : value)
+    const text = showText(param.type == 'string' ? JSON.stringify(value) : value)
+    return [{
+        label,
+        type,
+        value: text + (isTrusted && label == 'operation' ? OPERATIONS[text] ?? '' : ''),
+        isRaw: param.type == 'bytes' && value != '0x'
+    }]
 }
 
 // A transaction file describes its call twice: `functionName` and `inputInfo` are text, `data` is
@@ -141,14 +210,11 @@ export function describeCall({ data, functionName, inputInfo }) {
             functionName: showText(fragment.format()),
             selector,
             isStandard: Boolean(standard),
-            args: fragment.inputs.map((input, i) => {
-                const claimedName = inputInfo[i].name
-                return {
-                    label: standard ? standard.inputs[i].name : 'Argument ' + (i + 1),
-                    claimedName: !standard && typeof claimedName == 'string' && /^[A-Za-z_$][\w$]{0,63}$/.test(claimedName) ? claimedName : null,
-                    type: showText(input.format()),
-                    value: formatValue(input, decoded[i])
-                }
+            args: fragment.inputs.flatMap((input, i) => {
+                const { name } = inputInfo[i]
+                const claimedName = !standard && typeof name == 'string' && /^[A-Za-z_$][\w$]{0,63}$/.test(name) ? name : null
+                const label = standard ? standard.inputs[i].name : 'Argument ' + (i + 1)
+                return listValues(input, label, decoded[i], Boolean(standard)).map(line => ({ ...line, claimedName }))
             })
         }
     } catch {

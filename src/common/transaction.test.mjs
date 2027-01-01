@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ethers } from 'ethers'
 import { describeCall, parseInput } from './calldata.mjs'
-import { compareNonce, getNextAction, parseTransaction, toSafeTransactionData } from './transaction.mjs'
+import { MAX_TRANSACTION_SIZE, compareNonce, getNextAction, parseTransaction, toSafeTransactionData } from './transaction.mjs'
 
 const SAFE = ethers.utils.getAddress('0x000000000000000000000000000000000000cafe')
 const TOKEN = ethers.utils.getAddress('0x000000000000000000000000000000000000beef')
@@ -55,6 +55,32 @@ test('invalid transactions are refused', () => {
     }
     assert.throws(() => parseTransaction({ ...transfer, data: contractCall.data }, options), /call data/)
     for (const raw of [null, undefined, 5, 'text', []]) assert.throws(() => parseTransaction(raw, options))
+})
+
+test('a file cannot crash or freeze the page', () => {
+    let deep = []
+    for (let i = 0; i < 5000; i++) deep = [deep]
+    const withInput = input => parseTransaction({ ...contractCall, inputInfo: [input, contractCall.inputInfo[1]] }, options)
+
+    assert.throws(() => withInput({ name: 'to', type: 'address', value: deep }), /argument value/)
+    assert.throws(() => withInput(null), /argument value/)
+    assert.throws(() => withInput({ value: { type: 'BigNumber' } }), /argument value/)
+    // Fields we do not know are dropped, however deep they are
+    assert.deepEqual(withInput({ ...contractCall.inputInfo[0], extra: deep }), contractCall)
+    assert.throws(() => parseTransaction({ ...contractCall, name: 'x'.repeat(MAX_TRANSACTION_SIZE) }, options), /too large/)
+
+    // The slowest call that fits
+    const contractInterface = new ethers.utils.Interface(['function f(string[] x)'])
+    const value = Array(1400).fill('')
+    const start = Date.now()
+    const call = describeCall(parseTransaction({
+        ...contractCall,
+        functionName: 'f(string[])',
+        inputInfo: [{ name: 'x', type: 'string[]', value }],
+        data: contractInterface.encodeFunctionData('f', [value])
+    }, options))
+    assert.equal(call.args.length, 1400)
+    assert.ok(Date.now() - start < 2000)
 })
 
 test('a transaction for another multisig says so', () => {
