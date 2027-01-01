@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 
-import { parseInput } from "@/common/calldata.mjs"
+import { formatInput, parseInput } from "@/common/calldata.mjs"
 
 const ethers = require('ethers')
 
@@ -44,7 +44,7 @@ export default function TransactionBuilder ( { contract, openNewTransaction, saf
             return {
                 to : contract.address,
                 value : ethers.utils.parseEther(value),
-                inputInfo : params.map(({ name, type }, i) => ({ name, type, value: values[i] })),
+                inputInfo : params.map(({ name, type }, i) => ({ name, type, value: formatInput(values[i]) })),
                 functionName : chosenFunction,
                 nonce,
                 data: contract.interface.encodeFunctionData(chosenFunction, values),

@@ -3,7 +3,7 @@ const ethers = require('ethers')
 import TransactionBuilder from "./TransactionBuilder"
 import { useState } from "react"
 
-export default function ContractManager ({ provider, safe, setError, openNewTransaction }) {    
+export default function ContractManager ({ provider, safe, setError, openNewTransaction }) {
     const [contract, setContract] = useState(null)
     const [contractAddress, setContractAddress] = useState('')
     const [abiText, setAbiText] = useState('')

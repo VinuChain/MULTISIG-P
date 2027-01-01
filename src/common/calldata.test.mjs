@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ethers } from 'ethers'
-import { MAX_SHOWN_TEXT, STANDARD_FUNCTIONS, describeCall, parseInput, quoteText, showText } from './calldata.mjs'
+import { MAX_SHOWN_TEXT, STANDARD_FUNCTIONS, describeCall, formatInput, parseInput, quoteText, showText } from './calldata.mjs'
 
 const ALICE = '0x00000000000000000000000000000000000a11ce'
 const MALLORY = '0x0000000000000000000000000000000000000bad'
@@ -268,4 +268,35 @@ test('the text on the page stays small', () => {
 
     const long = describeCall(build('note(string text)', ['\u200b'.repeat(MAX_SHOWN_TEXT / 8 + 1)]))
     assert.deepEqual(long, { status: 'large', args: [] })
+})
+
+test('an exported call keeps its meaning, and older clients can show it', () => {
+    for (const [signature, typed] of [
+        ['f(uint256[] a)', '[1, 340282366920938463463374607431768211456]'],
+        ['f((bool a, string b)[] c)', '[[true, "x, \\"y\\""], [false, ""]]'],
+        ['f(bool a)', 'false'],
+        ['f(string a)', '[1, 2]'],
+        ['f(address[] a)', '[]']
+    ]) {
+        const { inputs } = ethers.utils.FunctionFragment.from(signature)
+        const value = parseInput(inputs[0], typed)
+        const file = build(signature, [value])
+        file.inputInfo[0].value = formatInput(value)
+        assert.equal(typeof file.inputInfo[0].value, 'string')
+        assert.deepEqual(parseInput(inputs[0], file.inputInfo[0].value), value)
+        assert.equal(describeCall(file).status, 'verified')
+    }
+})
+
+test('a deeply nested list is read or refused quickly', () => {
+    for (const depth of [17, 200, 5000]) {
+        const text = '['.repeat(depth) + '1' + ']'.repeat(depth)
+        const start = Date.now()
+        const { status } = describeCall({ data: '0x00000000', functionName: 'f(uint256' + '[]'.repeat(depth) + ')', inputInfo: [{ name: 'a', type: '', value: text }] })
+        assert.notEqual(status, 'verified')
+        assert.ok(Date.now() - start < 2000)
+    }
+    const nested = build('f(uint256' + '[]'.repeat(17) + ' a)', [JSON.parse('['.repeat(17) + '"1"' + ']'.repeat(17))])
+    nested.inputInfo[0].value = formatInput(nested.inputInfo[0].value)
+    assert.equal(describeCall(nested).status, 'verified')
 })

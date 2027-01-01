@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ethers } from 'ethers'
-import { checkSnapshot, createSubmitter, executeSnapshot, loadSnapshot, pollSnapshot } from './snapshot.mjs'
+import { checkSnapshot, createTracker, executeSnapshot, loadSnapshot, pollSnapshot } from './snapshot.mjs'
 
 const OWNER = '0x1111111111111111111111111111111111111111'
 const SAFE = '0x2222222222222222222222222222222222222222'
@@ -92,18 +92,21 @@ test('requests never overlap', async () => {
     assert.equal(calls, 1)
 })
 
-test('a request that never ends counts as failed', async () => {
+test('a request that never ends counts as failed, and no other one is sent', async () => {
     const failed = deferred()
     const snapshots = []
-    const stop = pollSnapshot({ load: () => new Promise(() => {}), onSnapshot: s => snapshots.push(s), onError: failed.resolve, timeout: 5 })
+    let calls = 0
+    const stop = pollSnapshot({ load: () => { calls++; return new Promise(() => {}) }, onSnapshot: s => snapshots.push(s), onError: failed.resolve, interval: 1, timeout: 5 })
     const error = await failed.promise
+    await new Promise(resolve => setTimeout(resolve, 20))
     stop()
-    assert.match(error.message, /in time/)
-    assert.deepEqual(snapshots, [null])
+    assert.match(error.message, /slow to answer/)
+    assert.deepEqual([snapshots, calls], [[null], 1])
 })
 
 test('a second click while the first is pending sends nothing', async () => {
-    const submit = createSubmitter()
+    const { submit: track } = createTracker()
+    const submit = send => track({ text: 'request' }, send)
     const mined = deferred()
     let sent = 0
     const send = async () => { sent++; return { transactionResponse: { wait: () => mined.promise } } }
@@ -120,7 +123,8 @@ test('a second click while the first is pending sends nothing', async () => {
 })
 
 test('a rejected or reverted submission is reported and can be tried again', async () => {
-    const submit = createSubmitter()
+    const { submit: track } = createTracker()
+    const submit = send => track({ text: 'request' }, send)
     await assert.rejects(submit(async () => { throw new Error('rejected') }), /rejected/)
     await assert.rejects(submit(async () => ({ transactionResponse: { wait: async () => { throw new Error('reverted') } } })), /reverted/)
     assert.equal(await submit(async () => {}), true)
@@ -130,11 +134,14 @@ test('a transaction that the wallet sent again with a higher fee counts as sent'
     const replaced = (cancelled, status) => async () => ({ transactionResponse: { wait: async () => {
         throw Object.assign(new Error('transaction was replaced'), { code: 'TRANSACTION_REPLACED', cancelled, receipt: { status } })
     } } })
-    const submit = createSubmitter()
+    const { submit: track } = createTracker()
+    const submit = send => track({ text: 'request' }, send)
     assert.equal(await submit(replaced(false, 1)), true)
     await assert.rejects(submit(replaced(false, 0)), /replaced/)
     await assert.rejects(submit(replaced(true, 1)), /replaced/)
 })
+
+const withSignatures = transaction => ({ ...transaction, addSignature: signature => transaction.signatures.push('approval of ' + signature.signer) })
 
 // A multisig whose state the test can change
 function createSafe(state) {
@@ -144,16 +151,15 @@ function createSafe(state) {
         provider: { getSigner: () => ({ getAddress: async () => state.signer }) },
         safe: {
             getAddress: async () => SAFE,
-            createTransaction: async ({ safeTransactionData }) => ({ data: safeTransactionData }),
+            createTransaction: async ({ safeTransactionData }) => withSignatures({ data: safeTransactionData, signatures: [] }),
             getTransactionHash: async ({ data }) => 'hash ' + data.nonce,
             getOwnersWhoApprovedTx: async () => state.approvers,
             getOwners: async () => state.owners,
             getThreshold: async () => state.threshold,
             getNonce: async () => state.nonce,
             getBalance: async () => ethers.BigNumber.from(state.balance ?? 5),
-            signTransaction: async ({ data }) => ({ data, signature: 'of ' + state.signer }),
-            executeTransaction: async safeTransaction => { sent.push(['unsigned', safeTransaction]) },
-            getContractManager: () => ({ safeContract: { execTransaction: async (signed, options) => { sent.push(['signed', signed, options]) } } })
+            signTransaction: async ({ data }) => withSignatures({ data, signatures: ['signed by ' + state.signer] }),
+            getContractManager: () => ({ safeContract: { execTransaction: async (signed, options) => { sent.push([signed.signatures, signed.data, options]) } } })
         }
     }
 }
@@ -171,21 +177,30 @@ test('nothing is sent if the state changed after the last refresh', async () => 
         await assert.rejects(checkSnapshot({ snapshot, call: null, action: 'execute' }), /has changed/, key)
     }
 
-    const { safe, provider } = createSafe(start)
+    // Used while the approvals are still being read
+    const state = { ...start }
+    const { safe, provider } = createSafe(state)
     const snapshot = await loadSnapshot({ safe, provider, transaction })
-    safe.getNonce = () => new Promise(() => {})
-    await assert.rejects(checkSnapshot({ snapshot, call: null, action: 'execute', timeout: 5 }), /in time/)
+    safe.getOwnersWhoApprovedTx = async () => { await settle(); state.nonce = 4; return [] }
+    await assert.rejects(checkSnapshot({ snapshot, call: null, action: 'execute' }), /has changed/)
 })
 
-test('an owner who can execute alone signs the nonce', async () => {
+test('an owner whose approval is needed signs the nonce', async () => {
     const transaction = { safeAddress: SAFE, type: 'simple', to: OWNER, value: ethers.BigNumber.from(5), nonce: 3, data: '' }
-    for (const [change, kind] of [[{}, 'signed'], [{ approvers: [OWNER] }, 'signed'], [{ threshold: 2, approvers: [SAFE] }, 'unsigned'], [{ owners: [SAFE], approvers: [SAFE] }, 'unsigned']]) {
+    const signed = 'signed by ' + OWNER, other = 'approval of ' + SAFE
+    for (const [change, signatures] of [
+        [{}, [signed]],
+        [{ approvers: [OWNER] }, [signed]],
+        [{ threshold: 2, approvers: [SAFE] }, [signed, other]],
+        [{ threshold: 2, approvers: [OWNER, SAFE] }, [signed, other]],
+        // The others are enough
+        [{ approvers: [OWNER, SAFE] }, [other]],
+        [{ owners: [SAFE], approvers: [SAFE] }, [other]]
+    ]) {
         const { safe, provider, sent } = createSafe({ signer: OWNER, owners: [OWNER, SAFE], approvers: [], threshold: 1, nonce: 3, ...change })
         await executeSnapshot(await loadSnapshot({ safe, provider, transaction }))
         assert.equal(sent.length, 1)
-        assert.equal(sent[0][0], kind)
-        assert.equal(sent[0][1].data.nonce, 3)
-        if (kind == 'signed') assert.deepEqual([sent[0][1].signature, sent[0][2]], ['of ' + OWNER, { from: OWNER }])
+        assert.deepEqual([sent[0][0], sent[0][1].nonce, sent[0][2]], [signatures, 3, { from: OWNER }])
     }
 })
 
@@ -221,23 +236,64 @@ test('a slow answer is still used, without a second request beside it', async ()
         interval: 1000,
         timeout: 5
     })
-    assert.match((await isSlow.promise).message, /in time/)
+    assert.match((await isSlow.promise).message, /slow to answer/)
     answer.resolve('slow')
     await settle()
     stop()
     assert.deepEqual([snapshots, calls], [[null, 'slow'], 1])
 })
 
-test('a request without any answer is given up', async () => {
-    const second = deferred()
-    let calls = 0
-    const stop = pollSnapshot({ load: () => { if (++calls == 2) second.resolve(); return new Promise(() => {}) }, onSnapshot: () => {}, onError: () => {}, interval: 1, timeout: 2, maxWait: 5 })
-    await second.promise
-    stop()
+test('the wallet is not asked after the user stopped or left', async () => {
+    for (const method of ['eth_sendTransaction', 'eth_signTypedData_v4']) {
+        const states = []
+        const tracker = createTracker(state => states.push(state))
+        const gas = deferred()
+        let isWanted = true, asked = 0
+        const ask = () => tracker.ask(method, async () => { asked++; return '0xhash' })
+        const submit = () => tracker.submit({ text: 'request', isWanted: () => isWanted }, async () => { await gas.promise; await ask() })
+        const left = submit()
+        isWanted = false
+        gas.resolve()
+        await assert.rejects(left, /left the screen/)
+        assert.equal(states.at(-1), null)
+
+        isWanted = true
+        const stopped = submit()
+        tracker.stop()
+        await assert.rejects(stopped, /stopped waiting/)
+        assert.equal(asked, 0)
+        assert.equal(await submit(), true)
+        assert.equal(asked, 1)
+    }
 })
 
-test('a transaction that is never mined can be tried again', async () => {
-    const submit = createSubmitter({ maxWait: 5 })
-    await assert.rejects(submit(async () => ({ transactionResponse: { hash: '0xabc', wait: () => new Promise(() => {}) } })), /Not mined.*0xabc/)
-    assert.equal(await submit(async () => {}), true)
+test('the hash is known before the node has the transaction, and an old request cannot end a new one', async () => {
+    const states = []
+    const tracker = createTracker(state => states.push(state))
+    const first = deferred(), second = deferred()
+    const send = end => async () => { await tracker.ask('eth_sendTransaction', async () => '0xhash'); await end.promise }
+    const one = tracker.submit({ text: 'one', key: 'a' }, send(first))
+    await settle()
+    assert.deepEqual([states.at(-1).text, states.at(-1).key, states.at(-1).hash], ['one', 'a', '0xhash'])
+    tracker.stop()
+    const two = tracker.submit({ text: 'two' }, send(second))
+    first.resolve()
+    await one
+    assert.equal(states.at(-1).text, 'two')
+    assert.equal(await tracker.submit({ text: 'three' }, send(second)), false)
+    second.resolve()
+    assert.equal(await two, true)
+    assert.equal(states.at(-1), null)
+})
+
+test('a request from before a reload blocks new ones until it is finished', async () => {
+    const states = []
+    const tracker = createTracker(state => states.push(state))
+    tracker.restore({ id: 'old', text: 'deposit', hash: '0xhash' })
+    assert.equal(states.at(-1).isRestored, true)
+    assert.equal(await tracker.submit({ text: 'new' }, async () => {}), false)
+    tracker.finish('other')
+    assert.equal(states.length, 1)
+    tracker.finish('old')
+    assert.equal(await tracker.submit({ text: 'new' }, async () => {}), true)
 })

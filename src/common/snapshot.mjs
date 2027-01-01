@@ -8,8 +8,9 @@ export async function loadSnapshot({ safe, provider, transaction }) {
     }
     const safeTransaction = await safe.createTransaction({ safeTransactionData: toSafeTransactionData(transaction) })
     const hash = await safe.getTransactionHash(safeTransaction)
-    const [approvers, owners, threshold, safeNonce, signerAddress] = await Promise.all([
-        safe.getOwnersWhoApprovedTx(hash),
+    // This asks for one owner after another, so read the values that can change under it last
+    const approvers = await safe.getOwnersWhoApprovedTx(hash)
+    const [owners, threshold, safeNonce, signerAddress] = await Promise.all([
         safe.getOwners(),
         safe.getThreshold(),
         safe.getNonce(),
@@ -18,21 +19,10 @@ export async function loadSnapshot({ safe, provider, transaction }) {
     return { safe, provider, transaction, safeTransaction, hash, approvers, owners, threshold, safeNonce, signerAddress }
 }
 
-// Rejects if the promise takes too long. The request itself goes on.
-async function within(promise, time, message) {
-    let timeoutId
-    const tooLate = new Promise((_, reject) => { timeoutId = setTimeout(() => reject(Object.assign(new Error(message), { isTimeout: true })), time) })
-    try {
-        return await Promise.race([promise, tooLate])
-    } finally {
-        clearTimeout(timeoutId)
-    }
-}
-
 // Loads the state again right before a submission. Throws if it no longer allows what the screen offered.
-export async function checkSnapshot({ snapshot, call, action, timeout = 120000 }) {
+export async function checkSnapshot({ snapshot, call, action }) {
     const { safe, provider, transaction } = snapshot
-    const current = await within(loadSnapshot({ safe, provider, transaction }), timeout, 'The multisig did not answer in time.')
+    const current = await loadSnapshot({ safe, provider, transaction })
     const isSame = ['hash', 'signerAddress', 'threshold'].every(key => current[key] === snapshot[key])
     if (!isSame || getNextAction({ ...current, call, isReady: true }) !== action) {
         throw new Error('The multisig or your account has changed in the meantime. Check the transaction again.')
@@ -40,32 +30,45 @@ export async function checkSnapshot({ snapshot, call, action, timeout = 120000 }
     return current
 }
 
-// The contract accepts the sender's own approval without checking which nonce it was for. If no other owner's
-// approval is needed, the same payment could then be made twice. A signature covers the nonce.
-export function needsSignature({ owners, threshold, signerAddress }) {
-    return threshold === 1 && owners.includes(signerAddress)
+const getOthers = ({ approvers, signerAddress }) => approvers.filter(owner => owner !== signerAddress)
+
+// The contract accepts the sender's own approval without checking which nonce it was for. If another execution
+// uses this nonce first, the call could then run as the next transaction, and the same payment goes out twice.
+// A signature covers the nonce, and so do the approvals of the others.
+export function needsSignature({ approvers, owners, threshold, signerAddress }) {
+    return owners.includes(signerAddress) && getOthers({ approvers, signerAddress }).length < threshold
 }
 
-// `assertWanted` throws if the user no longer looks at this transaction.
-export async function executeSnapshot({ safe, safeTransaction, owners, threshold, signerAddress }, assertWanted = () => {}) {
-    if (!needsSignature({ owners, threshold, signerAddress })) return safe.executeTransaction(safeTransaction)
-    // safe.executeTransaction would replace the signature if this owner has also approved on chain
-    const value = safeTransaction.data.value
-    if ((await safe.getBalance()).lt(value)) throw new Error('The multisig does not hold enough VC for this transaction.')
+// Tells the contract to look up an approval that it has stored
+function createApproval(owner) {
+    const data = '0x' + owner.slice(2).toLowerCase().padStart(64, '0') + '0'.repeat(64) + '01'
+    return { signer: owner, data, staticPart: () => data, dynamicPart: () => '' }
+}
+
+// `assertWanted` throws if the user no longer wants this. Not with safe.executeTransaction, which always adds
+// the sender's own approval.
+export async function executeSnapshot(snapshot, assertWanted = () => {}) {
+    const { safe, safeTransaction, threshold, signerAddress } = snapshot
+    if ((await safe.getBalance()).lt(safeTransaction.data.value)) {
+        throw new Error('The multisig does not hold enough VC for this transaction.')
+    }
     assertWanted()
-    const signed = await safe.signTransaction(safeTransaction)
+    const isSigning = needsSignature(snapshot)
+    const signed = isSigning ? await safe.signTransaction(safeTransaction) : safeTransaction
     assertWanted()
+    for (const owner of getOthers(snapshot).slice(0, isSigning ? threshold - 1 : threshold)) {
+        signed.addSignature(createApproval(owner))
+    }
     return safe.getContractManager().safeContract.execTransaction(signed, { from: signerAddress })
 }
 
 // Calls `load` again and again, one call at a time, until the returned function is called. `onSnapshot` gets
 // null when a call fails or is slow, because the last result may then be out of date. A slow call can still
-// deliver its result. After `maxWait` it is given up.
-export function pollSnapshot({ load, onSnapshot, onError, interval = 3000, timeout = 20000, maxWait = 120000 }) {
+// deliver its result.
+export function pollSnapshot({ load, onSnapshot, onError, interval = 3000, timeout = 20000 }) {
     let isActive = true
     let timer
     let slowTimer
-    let endWait
 
     function fail(error) {
         if (!isActive) return
@@ -74,18 +77,14 @@ export function pollSnapshot({ load, onSnapshot, onError, interval = 3000, timeo
     }
 
     async function poll() {
-        slowTimer = setTimeout(() => fail(new Error('The multisig did not answer in time.')), timeout)
-        const tooLate = new Promise((_, reject) => {
-            endWait = setTimeout(() => reject(new Error('The multisig did not answer.')), maxWait)
-        })
+        slowTimer = setTimeout(() => fail(new Error('The multisig is slow to answer. If this does not change, reload the page.')), timeout)
         try {
-            const snapshot = await Promise.race([load(), tooLate])
+            const snapshot = await load()
             if (isActive) onSnapshot(snapshot)
         } catch (e) {
             fail(e)
         } finally {
             clearTimeout(slowTimer)
-            clearTimeout(endWait)
         }
         if (isActive) timer = setTimeout(poll, interval)
     }
@@ -93,29 +92,66 @@ export function pollSnapshot({ load, onSnapshot, onError, interval = 3000, timeo
 
     return () => {
         isActive = false
-        for (const id of [timer, slowTimer, endWait]) clearTimeout(id)
+        clearTimeout(timer)
+        clearTimeout(slowTimer)
     }
 }
 
-// Runs one submission at a time. A call during another one is ignored and returns false.
-export function createSubmitter({ maxWait = 600000 } = {}) {
-    let isBusy = false
-    return async function submit(send) {
-        if (isBusy) return false
-        isBusy = true
-        try {
-            const response = (await send())?.transactionResponse
-            if (!response) return true
+// Follows one wallet request at a time. `onChange` gets the pending one, { id, text, key, hash }, or null.
+// There is no time limit, because a transaction can still be mined much later. Only the user can know that the
+// wallet has dropped it, and then calls `stop`.
+export function createTracker(onChange = () => {}) {
+    let pending = null
+    let assertWanted = () => {}
+
+    function change(newPending) {
+        pending = newPending
+        onChange(pending)
+    }
+
+    function finish(id) {
+        if (pending?.id === id) change(null)
+    }
+
+    return {
+        finish,
+        stop: () => change(null),
+        // One from before the page was reloaded
+        restore: saved => { if (!pending) change({ ...saved, isRestored: true }) },
+        // Sends a request to the wallet. Here, because ethers first asks the node for things like the gas, and
+        // afterwards waits for the node before it returns the hash.
+        async ask(method, request) {
+            const isTransaction = method == 'eth_sendTransaction'
+            if (isTransaction || method.startsWith('eth_signTypedData')) assertWanted()
+            const id = pending?.id
+            const answer = await request()
+            if (isTransaction && id && pending?.id === id) change({ ...pending, hash: answer })
+            return answer
+        },
+        // Returns false if another request is pending. `send` gets a function that throws after `stop`, or if
+        // `isWanted` returns false.
+        async submit({ text, key, isWanted = () => true }, send) {
+            if (pending) return false
+            const id = Date.now() + '-' + Math.random()
+            change({ id, text, key })
             try {
-                await within(response.wait(), maxWait, 'Not mined after ' + maxWait / 60000 + ' minutes. Check your wallet. Transaction: ' + response.hash)
-            } catch (e) {
-                // The wallet sent the same call again with a higher fee
-                const isRepriced = e?.code == 'TRANSACTION_REPLACED' && e.cancelled === false && e.receipt?.status === 1
-                if (!isRepriced) throw e
+                const assertThis = () => {
+                    if (pending?.id !== id) throw new Error('Not sent, because you stopped waiting for it.')
+                    if (!isWanted()) throw new Error('Not sent, because you left the screen.')
+                }
+                assertWanted = assertThis
+                const result = await send(assertThis)
+                try {
+                    await result?.transactionResponse?.wait()
+                } catch (e) {
+                    // The wallet sent the same call again with a higher fee
+                    const isRepriced = e?.code == 'TRANSACTION_REPLACED' && e.cancelled === false && e.receipt?.status === 1
+                    if (!isRepriced) throw e
+                }
+                return true
+            } finally {
+                finish(id)
             }
-            return true
-        } finally {
-            isBusy = false
         }
     }
 }

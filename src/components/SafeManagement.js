@@ -11,7 +11,28 @@ import SafeInfo from './SafeInfo'
 import TransactionManager from './TransactionManager'
 
 import config from "../config.json"
-import { createSubmitter } from '@/common/snapshot.mjs'
+import { createTracker } from '@/common/snapshot.mjs'
+
+const PENDING_KEY = 'pending-request'
+
+// Also survives a reload, for example after a change of account
+function savePending(pending) {
+    try {
+        if (pending) sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending))
+        else sessionStorage.removeItem(PENDING_KEY)
+    } catch (e) {
+        console.log(e)
+    }
+}
+
+function loadPending() {
+    try {
+        const pending = JSON.parse(sessionStorage.getItem(PENDING_KEY))
+        return typeof pending?.id == 'string' && typeof pending.text == 'string' ? pending : null
+    } catch {
+        return null
+    }
+}
 
 export default function SafeManagement() {
     const { status, connect, account, chainId, ethereum } = useMetaMask()
@@ -22,9 +43,31 @@ export default function SafeManagement() {
     const [error, setError] = useState(null)
     const [showChoice, setShowChoice] = useState('connect')
     // Kept here, so that disconnecting does not allow a second submission while one is pending
-    const [submit] = useState(createSubmitter)
-    const [submitDeposit] = useState(createSubmitter)
     const [pending, setPending] = useState(null)
+    const [tracker] = useState(() => createTracker(newPending => {
+        savePending(newPending)
+        setPending(newPending)
+    }))
+
+    useEffect(() => {
+        const saved = loadPending()
+        if (saved) tracker.restore(saved)
+    }, [tracker])
+
+    // Nothing else waits for a request from before a reload
+    const restoredHash = pending?.isRestored ? pending.hash : null
+    const restoredId = pending?.id
+    useEffect(() => {
+        if (!provider || !restoredHash) return
+        const timer = setInterval(async () => {
+            try {
+                if (await provider.getTransactionReceipt(restoredHash)) tracker.finish(restoredId)
+            } catch (e) {
+                console.log(e)
+            }
+        }, 5000)
+        return () => clearInterval(timer)
+    }, [provider, restoredHash, restoredId, tracker])
 
     // A multisig that loads late must not replace the one on the screen
     function connectSafe(newSafe) {
@@ -35,6 +78,8 @@ export default function SafeManagement() {
         try {
             if (status == 'connected') {
                 const newProvider = new providers.Web3Provider(ethereum)
+                const send = newProvider.send.bind(newProvider)
+                newProvider.send = (method, params) => tracker.ask(method, () => send(method, params))
                 setProvider(newProvider)
                 const newEthAdapter = new EthersAdapter({
                     ethers,
@@ -77,10 +122,15 @@ export default function SafeManagement() {
                 </div>
               </article>
             }
-            {pending && <p className="notification is-info" style={{overflowWrap: 'anywhere'}}>Your last request is not finished: nonce {pending.nonce} to {pending.to}, multisig {pending.safeAddress}. If your wallet asks for something, it is for that transaction.</p>}
+            {pending && <div className="notification is-info" style={{overflowWrap: 'anywhere'}}>
+                <p>Your last request is not finished: {pending.text}. If your wallet asks for something, it is for this request.</p>
+                {pending.hash && <p>Transaction: {pending.hash}</p>}
+                <p>If your wallet shows that it was rejected, dropped or replaced, you can stop waiting for it.</p>
+                <button className="button" onClick={tracker.stop}>Stop waiting</button>
+            </div>}
             {safe ? <>
                 <SafeInfo safe={safe} />
-                <TransactionManager safe={safe} provider={provider} setError={setError} submit={submit} submitDeposit={submitDeposit} pending={pending} setPending={setPending} />
+                <TransactionManager safe={safe} provider={provider} setError={setError} tracker={tracker} pending={pending} />
                 <button className="button is-danger is-light" onClick={() => setSafe(null)}>Disconnect from multisig</button>
             </> : (
                 <div>

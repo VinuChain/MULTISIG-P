@@ -164,6 +164,12 @@ function parseList(text) {
 
 export const MAX_NUMBER_LENGTH = 80
 
+// The value as text for a transaction file. Earlier versions of this page show it as it is, and a list or a
+// bool would lose its meaning there.
+export function formatInput(value) {
+    return typeof value == 'string' ? value : JSON.stringify(value)
+}
+
 // Converts what a person typed, or what a transaction file holds, to the value that gets encoded.
 // Arrays and tuples are typed as JSON.
 export function parseInput(param, value) {

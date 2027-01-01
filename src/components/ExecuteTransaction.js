@@ -11,12 +11,12 @@ function formatTransactionFilename(transaction) {
     return (transaction.name || 'transaction_' + transaction.nonce).replace(/[^\w.-]+/g, '_') + '.json'
 }
 
-// `submit` and `pending` belong to SafeManagement, so that leaving this screen does not allow a second submission.
-// `pending` is the transaction that was submitted last and is not finished.
-export default function ExecuteTransaction({ safe, provider, transaction: transactionInfo, setError, submit, pending, setPending }) {
+// `tracker` and `pending` belong to SafeManagement, so that leaving this screen does not allow a second submission.
+export default function ExecuteTransaction({ safe, provider, transaction: transactionInfo, setError, tracker, pending }) {
     const [snapshot, setSnapshot] = useState(null)
     const [refreshes, setRefreshes] = useState(0)
     const [pollError, setPollError] = useState(null)
+    // The wallet must not ask about this transaction while the screen shows another one
     const isMounted = useRef(false)
 
     useEffect(() => {
@@ -43,16 +43,11 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
     const action = getNextAction({ transaction: transactionInfo, call, isReady, signerAddress, approvers, owners, threshold, safeNonce })
     const nonceState = compareNonce(transactionInfo.nonce, safeNonce)
 
-    async function run(send) {
-        // The wallet must not ask about this transaction while the screen shows another one
-        function assertWanted() {
-            if (!isMounted.current) throw new Error('Not sent, because you left the screen.')
-        }
-
+    async function run(text, send) {
+        const fullText = text + ' nonce ' + transactionInfo.nonce + ' to ' + transactionInfo.to + ' from multisig ' + transactionInfo.safeAddress
         setError(null)
         try {
-            const wasSent = await submit(async () => {
-                setPending(transactionInfo)
+            const wasSent = await tracker.submit({ text: fullText, key: hash, isWanted: () => isMounted.current }, async assertWanted => {
                 const current = await checkSnapshot({ snapshot, call, action })
                 assertWanted()
                 return send(current, assertWanted)
@@ -60,22 +55,21 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
             if (!wasSent) return // another one is running
         } catch (e) {
             console.log(e)
-            setError(isMounted.current ? e : new Error('Nonce ' + transactionInfo.nonce + ' to ' + transactionInfo.to + ': ' + e.message))
+            setError(isMounted.current ? e : new Error(fullText + ': ' + e.message))
         }
         // No other action until the new state is known
         setSnapshot(null)
         setRefreshes(count => count + 1)
-        setPending(null)
     }
 
     async function signOnChain () {
         if (action != 'sign') return
-        await run(current => current.safe.approveTransactionHash(current.hash))
+        await run('Sign', current => current.safe.approveTransactionHash(current.hash))
     }
 
     async function execute() {
         if (action != 'execute') return
-        await run(executeSnapshot)
+        await run('Execute', executeSnapshot)
     }
 
     return (
@@ -126,7 +120,7 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
             </div>}
             {action == 'waiting' && <p>There are enough signatures. You can execute this transaction once the multisig has used the earlier nonces.</p>}
             {action == 'not-owner' && <p>This transaction needs more signatures, and the connected account is not an owner of the multisig.</p>}
-            {pending === transactionInfo && <p>Confirm the request in your wallet, then wait until it is mined. If nothing changes after 10 minutes, reload this page.</p>}
+            {pending && pending.key === hash && <p>Confirm the request in your wallet, then wait until it is mined.</p>}
             {action == 'unavailable' && <p>Waiting for the multisig and the wallet to answer.{pollError && ' The last request failed: ' + quoteText(pollError.message ?? pollError, 140)}</p>}
 
             {action != 'blocked' && <a className="button" download={formatTransactionFilename(transactionInfo)} href={'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(transactionInfo))}>Export Transaction</a>}

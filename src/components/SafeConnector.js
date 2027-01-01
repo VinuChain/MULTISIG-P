@@ -1,6 +1,6 @@
 import Safe from '@safe-global/protocol-kit'
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import config from "../config.json"
 
@@ -10,6 +10,9 @@ export default function SafeConnector ({ ethAdapter, setSafe, setError}) {
     const [safeAddress, setSafeAddress] = useState('')
     const lastRequest = useRef(0)
     const { multisigHistory, isHistoryDamaged, addToMultisigHistory, removeFromMultisigHistory } = useMultisigHistory()
+
+    // Leaving this screen drops a connection that is not ready yet
+    useEffect(() => () => { lastRequest.current++ }, [])
 
     async function connect(addressOverride) {
         const request = ++lastRequest.current
@@ -33,7 +36,7 @@ export default function SafeConnector ({ ethAdapter, setSafe, setError}) {
 
             <button className="button" onClick={() => connect(null)}>Connect</button>
 
-            {isHistoryDamaged && <p className="notification is-warning">The list of earlier multisigs could not be read. The next multisig you connect starts a new list.</p>}
+            {isHistoryDamaged && <p className="notification is-warning">Some or all earlier multisigs could not be read, and are not shown here.</p>}
             {multisigHistory.length > 0 && <>
                 <p>Or select from history:</p>
                 <div>
