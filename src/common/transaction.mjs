@@ -25,7 +25,8 @@ export function isSameAddress(a, b) {
 // Copies an argument value as plain text, numbers, booleans and lists
 function copyValue(value, depth = 0) {
     if (typeof value == 'string' || typeof value == 'boolean' || Number.isSafeInteger(value)) return value
-    if (Array.isArray(value) && depth < MAX_DEPTH) return value.map(item => copyValue(item, depth + 1))
+    if (Array.isArray(value) && depth >= MAX_DEPTH) throw new Error('Lists nested more than ' + MAX_DEPTH + ' levels deep are not supported.')
+    if (Array.isArray(value)) return value.map(item => copyValue(item, depth + 1))
     throw new Error(INVALID + 'wrong argument value.')
 }
 

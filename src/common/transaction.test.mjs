@@ -62,7 +62,7 @@ test('a file cannot crash or freeze the page', () => {
     for (let i = 0; i < 5000; i++) deep = [deep]
     const withInput = input => parseTransaction({ ...contractCall, inputInfo: [input, contractCall.inputInfo[1]] }, options)
 
-    assert.throws(() => withInput({ name: 'to', type: 'address', value: deep }), /argument value/)
+    assert.throws(() => withInput({ name: 'to', type: 'address', value: deep }), /nested more than 16/)
     assert.throws(() => withInput(null), /argument value/)
     assert.throws(() => withInput({ value: { type: 'BigNumber' } }), /argument value/)
     // Fields we do not know are dropped, however deep they are

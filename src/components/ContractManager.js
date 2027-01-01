@@ -3,7 +3,7 @@ const ethers = require('ethers')
 import TransactionBuilder from "./TransactionBuilder"
 import { useState } from "react"
 
-export default function ContractManager ({ provider, safe, setError, setTransaction }) {    
+export default function ContractManager ({ provider, safe, setError, openNewTransaction }) {    
     const [contract, setContract] = useState(null)
     const [contractAddress, setContractAddress] = useState('')
     const [abiText, setAbiText] = useState('')
@@ -43,7 +43,7 @@ export default function ContractManager ({ provider, safe, setError, setTransact
 
     return (
         contract ? (
-            <TransactionBuilder contract={contract} setTransaction={setTransaction} safe={safe} setError={setError}/>
+            <TransactionBuilder contract={contract} openNewTransaction={openNewTransaction} safe={safe} />
         ) :
         <div className="box">
             <p>First, insert the ABI of the contract and the address</p>

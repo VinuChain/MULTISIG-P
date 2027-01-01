@@ -1,5 +1,5 @@
 import { describeCall, quoteText, showText } from "@/common/calldata.mjs"
-import { loadSnapshot, pollSnapshot } from "@/common/snapshot.mjs"
+import { checkSnapshot, executeSnapshot, loadSnapshot, needsSignature, pollSnapshot } from "@/common/snapshot.mjs"
 import { compareNonce, getNextAction } from "@/common/transaction.mjs"
 import { maybeFormatEther } from "@/common/utils"
 import { useEffect, useMemo, useRef, useState } from "react"
@@ -11,7 +11,7 @@ function formatTransactionFilename(transaction) {
     return (transaction.name || 'transaction_' + transaction.nonce).replace(/[^\w.-]+/g, '_') + '.json'
 }
 
-// `submit` and `isSubmitting` belong to the parent, so that leaving this screen does not allow a second submission.
+// `submit` and `isSubmitting` belong to SafeManagement, so that leaving this screen does not allow a second submission.
 export default function ExecuteTransaction({ safe, provider, transaction: transactionInfo, setError, submit, isSubmitting, setIsSubmitting }) {
     const [snapshot, setSnapshot] = useState(null)
     const [refreshes, setRefreshes] = useState(0)
@@ -37,8 +37,8 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
 
     // The screen redraws every 3 seconds, so decode only when the transaction changes.
     const call = useMemo(() => transactionInfo.type == 'contract' ? describeCall(transactionInfo) : null, [transactionInfo])
-    const isReady = snapshot?.transaction === transactionInfo && snapshot.safe === safe
-    const { hash, approvers = [], owners, threshold, safeNonce = null, signerAddress, safeTransaction } = isReady ? snapshot : {}
+    const isReady = snapshot?.transaction === transactionInfo && snapshot.safe === safe && snapshot.provider === provider
+    const { hash, approvers = [], owners, threshold, safeNonce = null, signerAddress } = isReady ? snapshot : {}
     const action = getNextAction({ transaction: transactionInfo, call, isReady, signerAddress, approvers, owners, threshold, safeNonce })
     const nonceState = compareNonce(transactionInfo.nonce, safeNonce)
 
@@ -46,26 +46,27 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
         setError(null)
         setIsSubmitting(true)
         try {
-            if (!await submit(send)) return // another one is running
-            // No other action until the new state is known
-            setSnapshot(null)
-            setRefreshes(count => count + 1)
+            const wasSent = await submit(async () => send(await checkSnapshot({ snapshot, call, action })))
+            if (!wasSent) return // another one is running
         } catch (e) {
             console.log(e)
             // Later, it would look like an error of another transaction
             if (isMounted.current) setError(e)
         }
+        // No other action until the new state is known
+        setSnapshot(null)
+        setRefreshes(count => count + 1)
         setIsSubmitting(false)
     }
 
     async function signOnChain () {
         if (action != 'sign') return
-        await run(() => safe.approveTransactionHash(hash))
+        await run(current => current.safe.approveTransactionHash(current.hash))
     }
 
     async function execute() {
         if (action != 'execute') return
-        await run(() => safe.executeTransaction(safeTransaction))
+        await run(executeSnapshot)
     }
 
     return (
@@ -111,11 +112,12 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
             {action == 'execute' && <div>
                 <p>There are enough signatures to execute the transaction.</p>
                 {approvers.length < threshold && <p className="is-info">Note: Executing the transaction counts as signing it.</p>}
+                {needsSignature(snapshot) && <p>Your wallet asks twice: first to sign this transaction, then to send it.</p>}
                 <button className="button is-primary" disabled={isSubmitting} onClick={execute}>Execute</button>
             </div>}
             {action == 'waiting' && <p>There are enough signatures. You can execute this transaction once the multisig has used the earlier nonces.</p>}
             {action == 'not-owner' && <p>This transaction needs more signatures, and the connected account is not an owner of the multisig.</p>}
-            {isSubmitting && <p>Confirm the request in your wallet, then wait until it is mined. If the wallet dropped it, reload this page to try again.</p>}
+            {isSubmitting && <p>Confirm the request in your wallet, then wait until it is mined. If it is not mined within 10 minutes, you can try again. If the wallet shows no request, reload this page.</p>}
             {action == 'unavailable' && <p>Waiting for the multisig and the wallet to answer.{pollError && ' The last request failed: ' + quoteText(pollError.message ?? pollError, 140)}</p>}
 
             {action != 'blocked' && <a className="button" download={formatTransactionFilename(transactionInfo)} href={'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(transactionInfo))}>Export Transaction</a>}

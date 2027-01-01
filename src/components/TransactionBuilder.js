@@ -6,7 +6,7 @@ const ethers = require('ethers')
 
 import config from "@/config"
 
-export default function TransactionBuilder ( { contract, setTransaction, safe, setError } ) {
+export default function TransactionBuilder ( { contract, openNewTransaction, safe } ) {
     const [chosenFunction, setChosenFunction] = useState('')
     const [value, setValue] = useState('0')
     const [inputs, setInputs] = useState([])
@@ -35,13 +35,13 @@ export default function TransactionBuilder ( { contract, setTransaction, safe, s
         setInputs(newInputs)
     }
 
-    async function buildTransaction() {
-        try {
+    function buildTransaction() {
+        return openNewTransaction(async () => {
             const { inputs: params } = functions[chosenFunction]
             const values = params.map((input, i) => parseInput(input, inputs[i]))
             const nonce = await safe.getNonce()
 
-            await setTransaction({
+            return {
                 to : contract.address,
                 value : ethers.utils.parseEther(value),
                 inputInfo : params.map(({ name, type }, i) => ({ name, type, value: values[i] })),
@@ -52,10 +52,8 @@ export default function TransactionBuilder ( { contract, setTransaction, safe, s
                 type : 'contract',
                 safeAddress: await safe.getAddress(),
                 version : config.schemaVersion
-            })
-        } catch (e) {
-            setError(e)
-        }
+            }
+        })
     }
 
     return (

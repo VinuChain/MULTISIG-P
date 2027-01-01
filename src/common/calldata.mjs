@@ -149,12 +149,16 @@ function isRealType(param) {
     return Boolean(param.type)
 }
 
-// JSON.parse would round large and fractional numbers, so whole numbers are quoted first and others are refused.
+// JSON.parse would round large and fractional numbers, so whole numbers become { number: '…' } and others are refused.
 function parseList(text) {
+    JSON.parse(text, (_, item) => {
+        if (item && typeof item == 'object' && !Array.isArray(item)) throw new Error('Not a list')
+        return item
+    })
     return JSON.parse(text.replace(/"(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*/g, token => {
         if (token[0] == '"') return token
         if (!/^-?\d+$/.test(token)) throw new Error('Not a whole number')
-        return '"' + token + '"'
+        return '{"number":"' + token + '"}'
     }))
 }
 
@@ -182,6 +186,7 @@ export function parseInput(param, value) {
         return text == 'true'
     }
     if (/^u?int/.test(param.type) && Number.isSafeInteger(value)) return String(value)
+    if (/^u?int/.test(param.type) && typeof value?.number == 'string') return value.number
     if (typeof value != 'string') throw new Error('Put the ' + param.format() + ' value in quotes.')
     return value
 }

@@ -171,7 +171,14 @@ test('typed values are converted strictly', () => {
     assert.throws(() => parseInput(param('bool[]'), '[[false]]'), /true or false/)
     assert.throws(() => parseInput(param('uint256[2]'), '[1]'), /Wrong number/)
     assert.throws(() => parseInput(param('uint256[]'), '1, 2'), /JSON list/)
-    assert.throws(() => parseInput(param('uint256[]'), '{"length": 5}'), /Wrong number/)
+    assert.throws(() => parseInput(param('uint256[]'), '{"length": 5}'), /JSON list/)
+    // Not valid JSON, or not what the function takes
+    for (const text of ['[01]', '[1,]', '[{"number": "1"}]', '[1 2]']) {
+        assert.throws(() => parseInput(param('uint256[]'), text), /JSON list/, text)
+    }
+    assert.throws(() => parseInput(param('string[]'), '[123]'), /in quotes/)
+    assert.deepEqual(parseInput(param('string[]'), '["123"]'), ['123'])
+    assert.deepEqual(parseInput(param('uint256[]'), '[1, "2", -3]'), ['1', '2', '-3'])
 })
 
 test('hidden and space-like characters are shown as codes', () => {

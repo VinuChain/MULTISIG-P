@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ethers } from 'ethers'
-import { createSubmitter, loadSnapshot, pollSnapshot } from './snapshot.mjs'
+import { checkSnapshot, createSubmitter, executeSnapshot, loadSnapshot, pollSnapshot } from './snapshot.mjs'
 
 const OWNER = '0x1111111111111111111111111111111111111111'
 const SAFE = '0x2222222222222222222222222222222222222222'
@@ -134,4 +134,89 @@ test('a transaction that the wallet sent again with a higher fee counts as sent'
     assert.equal(await submit(replaced(false, 1)), true)
     await assert.rejects(submit(replaced(false, 0)), /replaced/)
     await assert.rejects(submit(replaced(true, 1)), /replaced/)
+})
+
+// A multisig whose state the test can change
+function createSafe(state) {
+    const sent = []
+    return {
+        sent,
+        provider: { getSigner: () => ({ getAddress: async () => state.signer }) },
+        safe: {
+            getAddress: async () => SAFE,
+            createTransaction: async ({ safeTransactionData }) => ({ data: safeTransactionData }),
+            getTransactionHash: async ({ data }) => 'hash ' + data.nonce,
+            getOwnersWhoApprovedTx: async () => state.approvers,
+            getOwners: async () => state.owners,
+            getThreshold: async () => state.threshold,
+            getNonce: async () => state.nonce,
+            signTransaction: async ({ data }) => ({ data, signature: 'of ' + state.signer }),
+            executeTransaction: async safeTransaction => { sent.push(['unsigned', safeTransaction]) },
+            getContractManager: () => ({ safeContract: { execTransaction: async (signed, options) => { sent.push(['signed', signed, options]) } } })
+        }
+    }
+}
+
+test('nothing is sent if the state changed after the last refresh', async () => {
+    const transaction = { safeAddress: SAFE, type: 'simple', to: OWNER, value: ethers.BigNumber.from(5), nonce: 3, data: '' }
+    const start = { signer: OWNER, owners: [OWNER, SAFE], approvers: [], threshold: 1, nonce: 3 }
+    const changes = { nonce: 4, signer: SAFE, owners: [SAFE], threshold: 2 }
+    for (const [key, value] of Object.entries(changes)) {
+        const state = { ...start }
+        const { safe, provider } = createSafe(state)
+        const snapshot = await loadSnapshot({ safe, provider, transaction })
+        assert.equal((await checkSnapshot({ snapshot, call: null, action: 'execute' })).hash, 'hash 3')
+        state[key] = value
+        await assert.rejects(checkSnapshot({ snapshot, call: null, action: 'execute' }), /has changed/, key)
+    }
+
+    const { safe, provider } = createSafe(start)
+    const snapshot = await loadSnapshot({ safe, provider, transaction })
+    safe.getNonce = () => new Promise(() => {})
+    await assert.rejects(checkSnapshot({ snapshot, call: null, action: 'execute', timeout: 5 }), /in time/)
+})
+
+test('an owner who can execute alone signs the nonce', async () => {
+    const transaction = { safeAddress: SAFE, type: 'simple', to: OWNER, value: ethers.BigNumber.from(5), nonce: 3, data: '' }
+    for (const [change, kind] of [[{}, 'signed'], [{ approvers: [OWNER] }, 'signed'], [{ threshold: 2, approvers: [SAFE] }, 'unsigned'], [{ owners: [SAFE], approvers: [SAFE] }, 'unsigned']]) {
+        const { safe, provider, sent } = createSafe({ signer: OWNER, owners: [OWNER, SAFE], approvers: [], threshold: 1, nonce: 3, ...change })
+        await executeSnapshot(await loadSnapshot({ safe, provider, transaction }))
+        assert.equal(sent.length, 1)
+        assert.equal(sent[0][0], kind)
+        assert.equal(sent[0][1].data.nonce, 3)
+        if (kind == 'signed') assert.deepEqual([sent[0][1].signature, sent[0][2]], ['of ' + OWNER, { from: OWNER }])
+    }
+})
+
+test('a slow answer is still used, without a second request beside it', async () => {
+    const answer = deferred()
+    const isSlow = deferred()
+    const snapshots = []
+    let calls = 0
+    const stop = pollSnapshot({
+        load: () => { calls++; return answer.promise },
+        onSnapshot: s => snapshots.push(s),
+        onError: isSlow.resolve,
+        interval: 1000,
+        timeout: 5
+    })
+    assert.match((await isSlow.promise).message, /in time/)
+    answer.resolve('slow')
+    await settle()
+    stop()
+    assert.deepEqual([snapshots, calls], [[null, 'slow'], 1])
+})
+
+test('a request without any answer is given up', async () => {
+    const second = deferred()
+    let calls = 0
+    const stop = pollSnapshot({ load: () => { if (++calls == 2) second.resolve(); return new Promise(() => {}) }, onSnapshot: () => {}, onError: () => {}, interval: 1, timeout: 2, maxWait: 5 })
+    await second.promise
+    stop()
+})
+
+test('a transaction that is never mined can be tried again', async () => {
+    const submit = createSubmitter({ maxWait: 5 })
+    await assert.rejects(submit(async () => ({ transactionResponse: { hash: '0xabc', wait: () => new Promise(() => {}) } })), /Not mined.*0xabc/)
+    assert.equal(await submit(async () => {}), true)
 })

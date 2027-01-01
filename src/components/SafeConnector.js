@@ -9,7 +9,7 @@ import { useMultisigHistory } from '@/common/state'
 export default function SafeConnector ({ ethAdapter, setSafe, setError}) {
     const [safeAddress, setSafeAddress] = useState('')
     const lastRequest = useRef(0)
-    const { multisigHistory, addToMultisigHistory, removeFromMultisigHistory } = useMultisigHistory()
+    const { multisigHistory, isHistoryDamaged, addToMultisigHistory, removeFromMultisigHistory } = useMultisigHistory()
 
     async function connect(addressOverride) {
         const request = ++lastRequest.current
@@ -33,6 +33,7 @@ export default function SafeConnector ({ ethAdapter, setSafe, setError}) {
 
             <button className="button" onClick={() => connect(null)}>Connect</button>
 
+            {isHistoryDamaged && <p className="notification is-warning">The list of earlier multisigs could not be read. The next multisig you connect starts a new list.</p>}
             {multisigHistory.length > 0 && <>
                 <p>Or select from history:</p>
                 <div>

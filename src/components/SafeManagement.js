@@ -11,6 +11,7 @@ import SafeInfo from './SafeInfo'
 import TransactionManager from './TransactionManager'
 
 import config from "../config.json"
+import { createSubmitter } from '@/common/snapshot.mjs'
 
 export default function SafeManagement() {
     const { status, connect, account, chainId, ethereum } = useMetaMask()
@@ -20,6 +21,9 @@ export default function SafeManagement() {
     const [ethAdapter, setEthAdapter] = useState(null)
     const [error, setError] = useState(null)
     const [showChoice, setShowChoice] = useState('connect')
+    // Kept here, so that disconnecting does not allow a second submission while one is pending
+    const [submit] = useState(createSubmitter)
+    const [isSubmitting, setIsSubmitting] = useState(false)
 
     // A multisig that loads late must not replace the one on the screen
     function connectSafe(newSafe) {
@@ -74,7 +78,7 @@ export default function SafeManagement() {
             }
             {safe ? <>
                 <SafeInfo safe={safe} />
-                <TransactionManager safe={safe} provider={provider} setError={setError} />
+                <TransactionManager safe={safe} provider={provider} setError={setError} submit={submit} isSubmitting={isSubmitting} setIsSubmitting={setIsSubmitting} />
                 <button className="button is-danger is-light" onClick={() => setSafe(null)}>Disconnect from multisig</button>
             </> : (
                 <div>

@@ -33,6 +33,7 @@ function useMultisigHistory() {
     }
 
     return {
+        isHistoryDamaged: !Array.isArray(multisigHistory),
         multisigHistory: toList(multisigHistory),
         addToMultisigHistory,
         removeFromMultisigHistory
@@ -51,6 +52,7 @@ function useTransactionHistory() {
     }
 
     return {
+        isHistoryDamaged: !Array.isArray(transactionHistory),
         transactionHistory: useMemo(() => toList(transactionHistory), [transactionHistory]),
         addToTransactionHistory,
         removeFromTransactionHistory
