@@ -32,11 +32,12 @@ export async function checkSnapshot({ snapshot, call, action }) {
 
 const getOthers = ({ approvers, signerAddress }) => approvers.filter(owner => owner !== signerAddress)
 
-// The contract accepts the sender's own approval without checking which nonce it was for. If another execution
-// uses this nonce first, the call could then run as the next transaction, and the same payment goes out twice.
-// A signature covers the nonce, and so do the approvals of the others.
-export function needsSignature({ approvers, owners, threshold, signerAddress }) {
-    return owners.includes(signerAddress) && getOthers({ approvers, signerAddress }).length < threshold
+// The contract accepts the sender's own approval without checking which nonce it was for, and an approval of
+// another owner also if it was for the next nonce. If another execution uses this nonce first, the call could
+// then run as the next transaction, and the same payment goes out twice. A signature covers the nonce. Someone
+// who is not an owner cannot sign, but then enough owners have approved both transactions.
+export function needsSignature({ owners, signerAddress }) {
+    return owners.includes(signerAddress)
 }
 
 // Tells the contract to look up an approval that it has stored
@@ -118,7 +119,7 @@ export function createTracker(onChange = () => {}) {
     return {
         finish,
         stop: () => change(null),
-        // One from before the page was reloaded
+        // One from before the page was reloaded. `isRestored` means that only its receipt can end it
         restore: saved => { if (!pending) change({ ...saved, isRestored: true }) },
         // Sends a request to the wallet. Here, because ethers first asks the node for things like the gas, and
         // afterwards waits for the node before it returns the hash.
@@ -129,6 +130,7 @@ export function createTracker(onChange = () => {}) {
             submission.assertWanted()
             submission.isAtWallet = true
             const answer = await request()
+            if (isTransaction) submission.hash = answer
             if (isTransaction && pending?.id === submission.id) change({ ...pending, hash: answer })
             // After a signature, the transaction follows
             if (!isTransaction) submission.isAtWallet = false
@@ -162,10 +164,18 @@ export function createTracker(onChange = () => {}) {
                     const isRepriced = e?.code == 'TRANSACTION_REPLACED' && e.cancelled === false && e.receipt?.status === 1
                     if (!isRepriced) throw e
                 }
+                finish(id)
                 return true
+            } catch (e) {
+                // Without a receipt, a transaction that was sent can still be mined, for example if the node did not answer
+                if (!submission.hash || e?.receipt || e?.code == 'TRANSACTION_REPLACED' || pending?.id !== id) {
+                    finish(id)
+                    throw e
+                }
+                change({ ...pending, isRestored: true })
+                throw new Error('Sent, but the node could not confirm it yet. Transaction: ' + submission.hash)
             } finally {
                 if (current === submission) current = null
-                finish(id)
             }
         }
     }

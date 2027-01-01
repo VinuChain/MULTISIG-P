@@ -54,7 +54,7 @@ export default function SafeManagement() {
         if (saved) tracker.restore(saved)
     }, [tracker])
 
-    // Nothing else waits for a request from before a reload
+    // Nothing else waits for a request from before a reload, or one that the node could not confirm
     const restoredHash = pending?.isRestored ? pending.hash : null
     const restoredId = pending?.id
     useEffect(() => {
@@ -64,7 +64,7 @@ export default function SafeManagement() {
                 const receipt = await provider.getTransactionReceipt(restoredHash)
                 if (!receipt) return
                 tracker.finish(restoredId)
-                if (receipt.status === 0) setError(new Error('Your request from before the reload failed. Transaction: ' + restoredHash))
+                if (receipt.status === 0) setError(new Error('Your last request failed. Transaction: ' + restoredHash))
             } catch (e) {
                 console.log(e)
             }

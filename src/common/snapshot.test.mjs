@@ -185,7 +185,7 @@ test('nothing is sent if the state changed after the last refresh', async () => 
     await assert.rejects(checkSnapshot({ snapshot, call: null, action: 'execute' }), /has changed/)
 })
 
-test('an owner whose approval is needed signs the nonce', async () => {
+test('an owner who executes always signs the nonce', async () => {
     const transaction = { safeAddress: SAFE, type: 'simple', to: OWNER, value: ethers.BigNumber.from(5), nonce: 3, data: '' }
     const signed = 'signed by ' + OWNER, other = 'approval of ' + SAFE
     for (const [change, signatures] of [
@@ -193,8 +193,8 @@ test('an owner whose approval is needed signs the nonce', async () => {
         [{ approvers: [OWNER] }, [signed]],
         [{ threshold: 2, approvers: [SAFE] }, [signed, other]],
         [{ threshold: 2, approvers: [OWNER, SAFE] }, [signed, other]],
-        // The others are enough
-        [{ approvers: [OWNER, SAFE] }, [other]],
+        // The others are enough, but their approvals of the next nonce would count too
+        [{ approvers: [OWNER, SAFE] }, [signed]],
         [{ owners: [SAFE], approvers: [SAFE] }, [other]]
     ]) {
         const { safe, provider, sent } = createSafe({ signer: OWNER, owners: [OWNER, SAFE], approvers: [], threshold: 1, nonce: 3, ...change })
@@ -332,4 +332,21 @@ test('a request outside the tracker works after another one has ended', async ()
     const ask = () => tracker.ask('eth_sendTransaction', async () => '0xhash')
     await tracker.submit({ text: 'deposit' }, ask)
     assert.equal(await ask(), '0xhash')
+})
+
+test('a transaction that was sent stays pending if the node does not confirm it', async () => {
+    const states = []
+    const tracker = createTracker(state => states.push(state))
+    const sendThen = fail => async () => { await tracker.ask('eth_sendTransaction', async () => '0xhash'); return fail() }
+    await assert.rejects(tracker.submit({ text: 'deposit' }, sendThen(() => { throw new Error('no connection') })), /Sent, but.*0xhash/)
+    assert.deepEqual([states.at(-1).hash, states.at(-1).isRestored], ['0xhash', true])
+    assert.equal(await tracker.submit({ text: 'deposit' }, async () => {}), false)
+    tracker.finish(states.at(-1).id)
+
+    // These are final
+    for (const error of [{ code: 'CALL_EXCEPTION', receipt: { status: 0 } }, { code: 'TRANSACTION_REPLACED', cancelled: true }]) {
+        const fail = () => ({ transactionResponse: { wait: async () => { throw Object.assign(new Error('final'), error) } } })
+        await assert.rejects(tracker.submit({ text: 'deposit' }, sendThen(fail)), /final/)
+        assert.equal(states.at(-1), null)
+    }
 })
