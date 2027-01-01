@@ -61,11 +61,23 @@ export function toSafeTransactionData(transaction) {
 // `call` is the result of describeCall, or null for a plain transfer.
 //   blocked:     the call is not verified, so it can be neither signed nor executed
 //   unavailable: the multisig or the wallet has not answered
-export function getNextAction({ transaction, call, isReady, signerAddress, approvers, threshold }) {
+//   used:        the multisig has already used this nonce
+//   waiting:     there are enough signatures, but earlier nonces come first
+//   not-owner:   more signatures are needed, and this account cannot give one
+export function getNextAction({ transaction, call, isReady, signerAddress, approvers, owners, threshold, safeNonce }) {
     if (transaction.type != 'simple' && call?.status != 'verified') return 'blocked'
-    if (!isReady || !signerAddress || !threshold) return 'unavailable'
-    if (approvers.includes(signerAddress)) return approvers.length >= threshold ? 'execute' : 'signed'
-    return approvers.length >= threshold - 1 ? 'execute' : 'sign'
+
+    const nonceState = compareNonce(transaction.nonce, safeNonce)
+    if (!isReady || !signerAddress || !owners || !threshold || nonceState == 'loading') return 'unavailable'
+    if (nonceState == 'used') return 'used'
+
+    const hasSigned = approvers.includes(signerAddress)
+    const canStillSign = owners.includes(signerAddress) && !hasSigned
+    // Executing counts as signing, but only for an owner.
+    if (nonceState == 'next' && approvers.length + (canStillSign ? 1 : 0) >= threshold) return 'execute'
+    if (approvers.length >= threshold) return 'waiting'
+    if (hasSigned) return 'signed'
+    return canStillSign ? 'sign' : 'not-owner'
 }
 
 // `safeNonce` is null until the multisig answers.

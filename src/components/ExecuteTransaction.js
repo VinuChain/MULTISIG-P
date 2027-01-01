@@ -10,6 +10,7 @@ function formatTransactionFilename(transaction) {
 export default function ExecuteTransaction({ safe, provider, transaction: transactionInfo, setError }) {
     const [safeTransaction, setSafeTransaction] = useState(null)
     const [threshold, setThreshold] = useState(null)
+    const [owners, setOwners] = useState(null)
     const [transactionHash, setTransactionHash] = useState(null)
     const [approvers, setApprovers] = useState([])
     const [signerAddress, setSignerAddress] = useState(null)
@@ -27,6 +28,8 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
 
             const newApprovers = await safe.getOwnersWhoApprovedTx(safeTxHash)
             setApprovers(newApprovers)
+
+            setOwners(await safe.getOwners())
 
             const newThreshold = await safe.getThreshold()
             setThreshold(newThreshold)
@@ -47,6 +50,7 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
 
     useEffect(() => {
         updateTransactionFields()
+        updateNonce()
     }, [safe, transactionInfo])
 
     async function updateSignerAddress() {
@@ -73,7 +77,9 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
         isReady: Boolean(safeTransaction),
         signerAddress,
         approvers,
-        threshold
+        owners,
+        threshold,
+        safeNonce
     })
     const nonceState = compareNonce(transactionInfo.nonce, safeNonce)
 
@@ -134,7 +140,7 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
                     <p>Call data:</p>
                     <pre style={{whiteSpace: 'pre-wrap', wordBreak: 'break-all'}}>{showText(transactionInfo.data)}</pre>
                 </>}
-                {transactionInfo.name && <p>Name given by the file, not checked: {quoteText(transactionInfo.name)}</p>}
+                {transactionInfo.name && <p style={{whiteSpace: 'pre-wrap'}}>Name given by the file, not checked: {quoteText(transactionInfo.name)}</p>}
             </div>
             {action == 'signed' && <p>You have already signed this transaction. Export the transaction and send it to the other members of the multisig.</p>}
             {action == 'sign' && <div>
@@ -146,6 +152,8 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
                 <p className="is-info">Note: Executing the transaction counts as signing it.</p>
                 <button className="button is-primary" onClick={execute}>Execute</button>
             </div>}
+            {action == 'waiting' && <p>There are enough signatures. You can execute this transaction once the multisig has used the earlier nonces.</p>}
+            {action == 'not-owner' && <p>This transaction needs more signatures, and the connected account is not an owner of the multisig.</p>}
             {action == 'unavailable' && <p className="is-error">Error interfacing with the multisig.</p>}
 
             {action != 'blocked' && <a className="button" download={formatTransactionFilename(transactionInfo)} href={'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(transactionInfo))}>Export Transaction</a>}

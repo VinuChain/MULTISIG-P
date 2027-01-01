@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ethers } from 'ethers'
-import { describeCall } from './calldata.mjs'
+import { describeCall, parseInput } from './calldata.mjs'
 import { compareNonce, getNextAction, parseTransaction, toSafeTransactionData } from './transaction.mjs'
 
 const SAFE = ethers.utils.getAddress('0x000000000000000000000000000000000000cafe')
@@ -71,29 +71,78 @@ test('unknown fields are dropped', () => {
     assert.deepEqual(Object.keys(parsed).sort(), Object.keys(contractCall).sort())
 })
 
+const action = (approvers, change = {}) => getNextAction({
+    transaction: contractCall, call: describeCall(contractCall), isReady: true, signerAddress: ALICE,
+    owners: [ALICE, BOB, TOKEN], threshold: 3, safeNonce: 3, approvers, ...change
+})
+
 test('only a verified call can be signed or executed', () => {
-    const ready = { isReady: true, signerAddress: ALICE, threshold: 2 }
     for (const change of [{ functionName: undefined }, { inputInfo: undefined }, { functionName: 'pause()' }, { data: '0x' }]) {
         const transaction = parseTransaction({ ...contractCall, ...change }, options)
-        for (const approvers of [[], [BOB], [ALICE], [ALICE, BOB]]) {
-            assert.equal(getNextAction({ ...ready, transaction, call: describeCall(transaction), approvers }), 'blocked', JSON.stringify(change))
+        for (const approvers of [[], [BOB], [ALICE], [ALICE, BOB, TOKEN]]) {
+            assert.equal(action(approvers, { transaction, call: describeCall(transaction) }), 'blocked', JSON.stringify(change))
         }
     }
-    assert.equal(getNextAction({ ...ready, transaction: contractCall, call: null, approvers: [] }), 'blocked')
+    assert.equal(action([], { call: null }), 'blocked')
 })
 
 test('the next action follows the signatures', () => {
-    const action = (approvers, change = {}) => getNextAction({
-        transaction: contractCall, call: describeCall(contractCall), isReady: true, signerAddress: ALICE, threshold: 3, approvers, ...change
-    })
     assert.equal(action([]), 'sign')
     assert.equal(action([BOB]), 'sign')
     assert.equal(action([BOB, TOKEN]), 'execute')
     assert.equal(action([ALICE]), 'signed')
     assert.equal(action([ALICE, BOB, TOKEN]), 'execute')
     assert.equal(action([], { threshold: 1 }), 'execute')
-    assert.equal(action([], { transaction: transfer, call: null }), 'sign')
-    for (const change of [{ isReady: false }, { signerAddress: null }, { threshold: null }]) assert.equal(action([], change), 'unavailable')
+    assert.equal(action([], { transaction: transfer, call: null, safeNonce: 0 }), 'sign')
+    for (const change of [{ isReady: false }, { signerAddress: null }, { threshold: null }, { owners: null }, { safeNonce: null }]) {
+        assert.equal(action([], change), 'unavailable')
+    }
+})
+
+test('an account that is not an owner cannot give the last signature', () => {
+    const outsider = { owners: [BOB, TOKEN, SAFE] }
+    assert.equal(action([BOB, TOKEN], outsider), 'not-owner')
+    assert.equal(action([BOB, TOKEN, SAFE], outsider), 'execute')
+})
+
+test('used nonces stop everything and future nonces only stop execution', () => {
+    for (const approvers of [[], [ALICE], [BOB, TOKEN], [ALICE, BOB, TOKEN]]) assert.equal(action(approvers, { safeNonce: 4 }), 'used')
+    assert.equal(action([], { transaction: transfer, call: null, safeNonce: 1 }), 'used')
+    assert.equal(action([BOB, TOKEN], { safeNonce: 2 }), 'sign')
+    assert.equal(action([ALICE, BOB, TOKEN], { safeNonce: 2 }), 'waiting')
+})
+
+test('files as the builder writes them, typed values included, stay usable', () => {
+    for (const [signature, typed] of [
+        ['pay(address to, bool urgent)', [ALICE.toLowerCase(), 'false']],
+        ['setIds(uint256[] ids)', ['[]']],
+        ['setIds(uint256[] ids)', ['[1, "2"]']],
+        ['setNote(string note, int256 change)', ['a  b', '-5']],
+        ['setItems((address who, bool on)[] items)', ['[["' + ALICE + '", true]]']]
+    ]) {
+        const contractInterface = new ethers.utils.Interface(['function ' + signature])
+        const [functionName, fragment] = Object.entries(contractInterface.functions)[0]
+        const values = fragment.inputs.map((input, i) => parseInput(input, typed[i]))
+        const transaction = parseTransaction(throughJson({
+            ...contractCall,
+            functionName,
+            inputInfo: fragment.inputs.map(({ name, type }, i) => ({ name, type, value: values[i] })),
+            data: contractInterface.encodeFunctionData(functionName, values)
+        }), options)
+        assert.equal(action([], { transaction, call: describeCall(transaction) }), 'sign', signature)
+    }
+
+    // Older files hold the typed text. Those that say false but encode true have to be built again.
+    const old = { functionName: 'setOn(bool)', inputInfo: [{ name: 'on', type: 'bool', value: 'false' }] }
+    const encode = on => new ethers.utils.Interface(['function setOn(bool on)']).encodeFunctionData('setOn', [on])
+    assert.equal(describeCall({ ...old, data: encode('false') }).status, 'mismatch')
+    assert.equal(describeCall({ ...old, data: encode(false) }).status, 'verified')
+})
+
+test('saved transactions without a version or type are refused with a reason', () => {
+    const { version, type, ...first } = throughJson(contractCall)
+    assert.throws(() => parseTransaction(first, options), /Unsupported transaction version/)
+    assert.throws(() => parseTransaction({ ...first, version }, options), /unknown type/)
 })
 
 test('nonces are compared, 0 included', () => {

@@ -93,7 +93,7 @@ export default function TransactionBuilder ( { contract, setTransaction, safe, s
                     {functions[chosenFunction].inputs.map((input, i) =>
                         <div key={i}>
                             <label htmlFor={input.name || 'input' + i}>{(input.name || 'Input ' + i) + ' (' + input?.type + ') '}</label>
-                            <input className="input" type="text" value={inputs[input]} onChange={e => updateInput(i, e.target.value)}/>
+                            <input className="input" type="text" value={inputs[i] ?? ''} onChange={e => updateInput(i, e.target.value)}/>
                         </div>
                     )}
                 </div>

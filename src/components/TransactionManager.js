@@ -47,14 +47,16 @@ export default function TransactionManager ({ safe, setError, provider }) {
         }
     }
 
-    // Leaves out transactions of other multisigs and entries that are not valid.
-    const relevantCachedTransactions = useMemo(() => (transactionHistory || []).flatMap(cached => {
-        try {
-            return [{ cached, transaction: parseTransaction(cached, { safeAddress, schemaVersion: config.schemaVersion }) }]
-        } catch {
-            return []
-        }
-    }), [transactionHistory, safeAddress])
+    const relevantCachedTransactions = useMemo(() => transactionHistory
+        .filter(cached => safeAddress && String(cached?.safeAddress).toLowerCase() == safeAddress.toLowerCase())
+        .map(cached => {
+            try {
+                return { cached, transaction: parseTransaction(cached, { safeAddress, schemaVersion: config.schemaVersion }) }
+            } catch (e) {
+                // Transactions saved by the first releases have no version or type.
+                return { cached, problem: e.message }
+            }
+        }), [transactionHistory, safeAddress])
 
     return (
         <div>
@@ -112,10 +114,11 @@ export default function TransactionManager ({ safe, setError, provider }) {
             {relevantCachedTransactions.length > 0 && !transaction && <>
                 <p>Or use a cached transaction:</p>
                 <div>
-                    {relevantCachedTransactions.map(({ cached, transaction }, index) => {
+                    {relevantCachedTransactions.map(({ cached, transaction, problem }, index) => {
                         return <span key={index}>
-                            <p style={{verticalAlign: 'center'}}>{transaction.name ? quoteText(transaction.name) : 'N/A'}</p>
-                            <button className="button is-success" onClick={() => setTransaction(transaction)}>Use</button>
+                            <p style={{verticalAlign: 'center'}}>{cached.name ? quoteText(cached.name) : 'N/A'}</p>
+                            {problem && <p>{problem} Build it again to use it.</p>}
+                            {transaction && <button className="button is-success" onClick={() => setTransaction(transaction)}>Use</button>}
                             <button className="button is-warning" onClick={() => removeFromTransactionHistory(cached)}>Remove</button>
                         </span>
                     })}
