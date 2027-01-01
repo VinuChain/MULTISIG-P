@@ -162,6 +162,8 @@ function parseList(text) {
     }))
 }
 
+export const MAX_NUMBER_LENGTH = 80
+
 // Converts what a person typed, or what a transaction file holds, to the value that gets encoded.
 // Arrays and tuples are typed as JSON.
 export function parseInput(param, value) {
@@ -185,8 +187,12 @@ export function parseInput(param, value) {
         if (text != 'true' && text != 'false') throw new Error('A bool must be true or false.')
         return text == 'true'
     }
-    if (/^u?int/.test(param.type) && Number.isSafeInteger(value)) return String(value)
-    if (/^u?int/.test(param.type) && typeof value?.number == 'string') return value.number
+    if (/^u?int/.test(param.type)) {
+        if (Number.isSafeInteger(value)) return String(value)
+        if (typeof value?.number == 'string') value = value.number
+        // A uint256 has at most 78 digits, and converting very long ones takes seconds
+        if (value?.length > MAX_NUMBER_LENGTH) throw new Error('This number is too long for ' + param.format() + '.')
+    }
     if (typeof value != 'string') throw new Error('Put the ' + param.format() + ' value in quotes.')
     return value
 }
@@ -237,12 +243,15 @@ export function describeCall({ data, functionName, inputInfo }) {
     const unknown = { status: 'unknown', args: [] }
     if (!ethers.utils.isHexString(data)) return mismatch
 
+    // The form that the builder writes. Anything else can take long to read, or hide text behind the function.
+    if (typeof functionName != 'string' || !/^[\w$]+\([^\s]*\)$/.test(functionName)) return unknown
+
     let contractInterface, fragment
     try {
         contractInterface = new ethers.utils.Interface(['function ' + functionName])
         fragment = Object.values(contractInterface.functions)[0]
     } catch {}
-    if (!fragment || !fragment.inputs.every(isRealType)) return unknown
+    if (fragment?.format() !== functionName || !fragment.inputs.every(isRealType)) return unknown
 
     try {
         const calldata = data.toLowerCase()

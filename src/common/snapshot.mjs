@@ -21,7 +21,7 @@ export async function loadSnapshot({ safe, provider, transaction }) {
 // Rejects if the promise takes too long. The request itself goes on.
 async function within(promise, time, message) {
     let timeoutId
-    const tooLate = new Promise((_, reject) => { timeoutId = setTimeout(() => reject(new Error(message)), time) })
+    const tooLate = new Promise((_, reject) => { timeoutId = setTimeout(() => reject(Object.assign(new Error(message), { isTimeout: true })), time) })
     try {
         return await Promise.race([promise, tooLate])
     } finally {
@@ -46,10 +46,15 @@ export function needsSignature({ owners, threshold, signerAddress }) {
     return threshold === 1 && owners.includes(signerAddress)
 }
 
-export async function executeSnapshot({ safe, safeTransaction, owners, threshold, signerAddress }) {
+// `assertWanted` throws if the user no longer looks at this transaction.
+export async function executeSnapshot({ safe, safeTransaction, owners, threshold, signerAddress }, assertWanted = () => {}) {
     if (!needsSignature({ owners, threshold, signerAddress })) return safe.executeTransaction(safeTransaction)
     // safe.executeTransaction would replace the signature if this owner has also approved on chain
+    const value = safeTransaction.data.value
+    if ((await safe.getBalance()).lt(value)) throw new Error('The multisig does not hold enough VC for this transaction.')
+    assertWanted()
     const signed = await safe.signTransaction(safeTransaction)
+    assertWanted()
     return safe.getContractManager().safeContract.execTransaction(signed, { from: signerAddress })
 }
 

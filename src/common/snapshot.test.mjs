@@ -150,6 +150,7 @@ function createSafe(state) {
             getOwners: async () => state.owners,
             getThreshold: async () => state.threshold,
             getNonce: async () => state.nonce,
+            getBalance: async () => ethers.BigNumber.from(state.balance ?? 5),
             signTransaction: async ({ data }) => ({ data, signature: 'of ' + state.signer }),
             executeTransaction: async safeTransaction => { sent.push(['unsigned', safeTransaction]) },
             getContractManager: () => ({ safeContract: { execTransaction: async (signed, options) => { sent.push(['signed', signed, options]) } } })
@@ -186,6 +187,26 @@ test('an owner who can execute alone signs the nonce', async () => {
         assert.equal(sent[0][1].data.nonce, 3)
         if (kind == 'signed') assert.deepEqual([sent[0][1].signature, sent[0][2]], ['of ' + OWNER, { from: OWNER }])
     }
+})
+
+test('a sole owner who leaves or lacks funds is not asked to sign or send', async () => {
+    const transaction = { safeAddress: SAFE, type: 'simple', to: OWNER, value: ethers.BigNumber.from(5), nonce: 3, data: '' }
+    const state = { signer: OWNER, owners: [OWNER], approvers: [], threshold: 1, nonce: 3 }
+    const { safe, provider, sent } = createSafe(state)
+    let signatures = 0
+    const sign = safe.signTransaction
+    safe.signTransaction = transaction => { signatures++; return sign(transaction) }
+    const snapshot = await loadSnapshot({ safe, provider, transaction })
+
+    await assert.rejects(executeSnapshot(snapshot, () => { throw new Error('left') }), /left/)
+    assert.deepEqual([signatures, sent.length], [0, 0])
+    // Left while the wallet asked for the signature
+    await assert.rejects(executeSnapshot(snapshot, () => { if (signatures > 0) throw new Error('left') }), /left/)
+    assert.deepEqual([signatures, sent.length], [1, 0])
+
+    state.balance = 4
+    await assert.rejects(executeSnapshot(snapshot), /enough VC/)
+    assert.deepEqual([signatures, sent.length], [1, 0])
 })
 
 test('a slow answer is still used, without a second request beside it', async () => {

@@ -23,7 +23,8 @@ export default function SafeManagement() {
     const [showChoice, setShowChoice] = useState('connect')
     // Kept here, so that disconnecting does not allow a second submission while one is pending
     const [submit] = useState(createSubmitter)
-    const [isSubmitting, setIsSubmitting] = useState(false)
+    const [submitDeposit] = useState(createSubmitter)
+    const [pending, setPending] = useState(null)
 
     // A multisig that loads late must not replace the one on the screen
     function connectSafe(newSafe) {
@@ -50,8 +51,8 @@ export default function SafeManagement() {
     }
 
     function formatError(e) {
-        if (e.message.length <= 140) return e.message
-        return e.message.substring(0, 140) + '...'
+        if (e.message.length <= 300) return e.message
+        return e.message.substring(0, 300) + '...'
     }
 
     useEffect(() => {
@@ -76,9 +77,10 @@ export default function SafeManagement() {
                 </div>
               </article>
             }
+            {pending && <p className="notification is-info" style={{overflowWrap: 'anywhere'}}>Your last request is not finished: nonce {pending.nonce} to {pending.to}, multisig {pending.safeAddress}. If your wallet asks for something, it is for that transaction.</p>}
             {safe ? <>
                 <SafeInfo safe={safe} />
-                <TransactionManager safe={safe} provider={provider} setError={setError} submit={submit} isSubmitting={isSubmitting} setIsSubmitting={setIsSubmitting} />
+                <TransactionManager safe={safe} provider={provider} setError={setError} submit={submit} submitDeposit={submitDeposit} pending={pending} setPending={setPending} />
                 <button className="button is-danger is-light" onClick={() => setSafe(null)}>Disconnect from multisig</button>
             </> : (
                 <div>

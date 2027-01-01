@@ -58,6 +58,10 @@ test('invalid transactions are refused', () => {
 })
 
 test('a file cannot crash or freeze the page', () => {
+    const long = '9'.repeat(280000)
+    for (const value of [long, { type: 'BigNumber', hex: '0x' + long }]) {
+        assert.throws(() => parseTransaction({ ...transfer, value }, options), /wrong value/)
+    }
     let deep = []
     for (let i = 0; i < 5000; i++) deep = [deep]
     const withInput = input => parseTransaction({ ...contractCall, inputInfo: [input, contractCall.inputInfo[1]] }, options)

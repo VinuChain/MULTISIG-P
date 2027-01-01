@@ -1,4 +1,5 @@
 import { ethers } from 'ethers'
+import { MAX_NUMBER_LENGTH } from './calldata.mjs'
 
 const INVALID = 'Invalid transaction file: '
 
@@ -55,7 +56,8 @@ export function parseTransaction(raw, { safeAddress, schemaVersion }) {
 
     let value
     try {
-        value = ethers.BigNumber.from(raw.value ?? 0)
+        const text = raw.value?.hex ?? raw.value ?? 0
+        if (String(text).length <= MAX_NUMBER_LENGTH) value = ethers.BigNumber.from(text)
     } catch {}
     if (!value || value.lt(0) || value.gt(ethers.constants.MaxUint256)) throw new Error(INVALID + 'wrong value.')
 

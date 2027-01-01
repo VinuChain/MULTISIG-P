@@ -49,7 +49,9 @@ test('honest files with other argument types are verified', () => {
 
 test('text from the file cannot pose as part of the call', () => {
     const file = build('transfer(address to, uint256 amount)', [MALLORY, '1'])
-    file.functionName = 'transfer(address,uint256) to ' + ALICE
+    for (const suffix of [' to ' + ALICE, ' ' + 'a '.repeat(140000), ' ']) {
+        assert.equal(describeCall({ ...file, functionName: file.functionName + suffix }).status, 'unknown')
+    }
     file.inputInfo[0].name = 'to (address): ' + ALICE + ' \u202e'
     file.inputInfo[1].name = { toString: 1 }
     const call = describeCall(file)
@@ -62,8 +64,9 @@ test('text from the file cannot pose as part of the call', () => {
     assert.deepEqual(describeCall(other).args.map(arg => [arg.label, arg.claimedName]), [['Argument 1', null], ['Argument 2', null]])
 
     const tuple = build('exec((address,uint256) x)', [[MALLORY, '1']])
-    tuple.functionName = 'exec(address(address,uint256) x)'
     assert.deepEqual(describeCall(tuple).args.map(arg => arg.type), ['address', 'uint256'])
+    tuple.functionName = 'exec(address(address,uint256) x)'
+    assert.equal(describeCall(tuple).status, 'unknown')
 })
 
 test('a file whose arguments differ from the calldata is a mismatch', () => {
@@ -177,6 +180,9 @@ test('typed values are converted strictly', () => {
         assert.throws(() => parseInput(param('uint256[]'), text), /JSON list/, text)
     }
     assert.throws(() => parseInput(param('string[]'), '[123]'), /in quotes/)
+    for (const value of ['9'.repeat(200000), '[' + '9'.repeat(200000) + ']']) {
+        assert.throws(() => parseInput(param(value[0] == '[' ? 'uint256[]' : 'uint256'), value), /too long/)
+    }
     assert.deepEqual(parseInput(param('string[]'), '["123"]'), ['123'])
     assert.deepEqual(parseInput(param('uint256[]'), '[1, "2", -3]'), ['1', '2', '-3'])
 })

@@ -9,7 +9,7 @@ import { MAX_TRANSACTION_SIZE, isSameAddress, parseTransaction } from "@/common/
 
 import config from "@/config"
 
-export default function TransactionManager ({ safe, setError, provider, submit, isSubmitting, setIsSubmitting }) {
+export default function TransactionManager ({ safe, setError, provider, submit, submitDeposit, pending, setPending }) {
     const [transaction, setTransaction] = useState(null)
     const lastStep = useRef(0)
     const [showChoice, setShowChoice] = useState('none')
@@ -86,7 +86,7 @@ export default function TransactionManager ({ safe, setError, provider, submit, 
     return (
         <div>
             { transaction ? <div>
-                    <ExecuteTransaction provider={provider} safe={safe} transaction={transaction} setError={setError} submit={submit} isSubmitting={isSubmitting} setIsSubmitting={setIsSubmitting} />
+                    <ExecuteTransaction provider={provider} safe={safe} transaction={transaction} setError={setError} submit={submit} pending={pending} setPending={setPending} />
                     <button className="button" onClick={closeTransaction}>Back to Transaction Selection</button>
                 </div> : <div>
                     <p>You are currently connected to the multisig. To execute a transaction, you can either build a new transaction or load an existing transaction from a file.</p>
@@ -132,7 +132,7 @@ export default function TransactionManager ({ safe, setError, provider, submit, 
                         </span>
                     </label>
                 </div>}
-                    {showChoice == 'deposit' && <DepositEther provider={provider} safe={safe} setSuccess={setSuccess} setError={setError} />}
+                    {showChoice == 'deposit' && <DepositEther provider={provider} safe={safe} submit={submitDeposit} setSuccess={setSuccess} setError={setError} />}
 
                 </div>
             }

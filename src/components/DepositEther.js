@@ -1,17 +1,16 @@
 import { useState } from "react"
 
-import { createSubmitter } from "@/common/snapshot.mjs"
-
 const ethers = require('ethers')
 
-export default function DepositEther ({ safe, provider, setSuccess, setError }) {
+export default function DepositEther ({ safe, provider, submit, setSuccess, setError }) {
     const [value, setValue] = useState('0')
     const [loading, setLoading] = useState(false)
 
-    const [submit] = useState(createSubmitter)
 
     async function deposit () {
         setLoading(true)
+        setSuccess(false)
+        setError(null)
         try {
             const signer = provider.getSigner()
             const safeAddress = await safe.getAddress()
@@ -21,10 +20,11 @@ export default function DepositEther ({ safe, provider, setSuccess, setError }) 
                     value: ethers.utils.parseEther(value)
                 })
             }))
-            if (wasSent) setSuccess(true)
+            if (!wasSent) throw new Error('your last deposit is still waiting.')
+            setSuccess(true)
         } catch (e) {
             // The user may be looking at something else by now
-            setError(new Error('Deposit failed: ' + e.message))
+            setError(new Error((e.isTimeout ? 'The deposit is not confirmed yet, and can still arrive. ' : 'Deposit failed: ') + e.message))
         }
         setLoading(false)
     }
