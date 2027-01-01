@@ -1,11 +1,18 @@
 import { useMultisigHistory } from "@/common/state"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 
-export default function SafeDeployer ({safeFactory, setSafe, setError}) {
+export default function SafeDeployer ({safeFactory, setSafe, setError, tracker, pending}) {
     const [owners, setOwners] = useState([])
     const [numOwners, setNumOwners] = useState(1)
     const [threshold, setThreshold] = useState(1)
     const [newSafe, setNewSafe] = useState(null)
+    const isMounted = useRef(false)
+
+    useEffect(() => {
+        isMounted.current = true
+        return () => { isMounted.current = false }
+    }, [])
+
     const { addToMultisigHistory } = useMultisigHistory()
     async function deploy() {
         const safeAccountConfig = {
@@ -14,7 +21,11 @@ export default function SafeDeployer ({safeFactory, setSafe, setError}) {
           }
           
         try {
-            const safeSdk = await safeFactory.deploySafe({ safeAccountConfig })
+            let safeSdk
+            const wasSent = await tracker.submit({ text: 'Deploy a multisig', isWanted: () => isMounted.current }, async () => {
+                safeSdk = await safeFactory.deploySafe({ safeAccountConfig })
+            })
+            if (!wasSent) return // another one is running
             setNewSafe(safeSdk)
             setError(null)
             addToMultisigHistory(await safeSdk.getAddress())
@@ -55,7 +66,7 @@ export default function SafeDeployer ({safeFactory, setSafe, setError}) {
                 ))
             }
 
-            {!newSafe && <button className="button" onClick={deploy}>Deploy</button>}
+            {!newSafe && <button className="button" disabled={Boolean(pending)} onClick={deploy}>Deploy</button>}
             { newSafe && (<>
                 <p>Multisig deployed.</p>
                 <button className="button is-primary" onClick={() => setSafe(newSafe)}>Connect to deployed multisig</button>

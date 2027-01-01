@@ -297,3 +297,39 @@ test('a request from before a reload blocks new ones until it is finished', asyn
     tracker.finish('old')
     assert.equal(await tracker.submit({ text: 'new' }, async () => {}), true)
 })
+
+test('a stopped request cannot reach the wallet under the name of the next one', async () => {
+    const tracker = createTracker()
+    const gas = deferred(), signature = deferred()
+    const asked = []
+    const ask = (method, name, answer = '0xhash') => tracker.ask(method, async () => { asked.push(name); return answer })
+
+    // Stopped while the node estimates the gas
+    const first = tracker.submit({ text: 'A' }, async () => { await gas.promise; await ask('eth_sendTransaction', 'A') })
+    tracker.stop()
+    await assert.rejects(tracker.submit({ text: 'B' }, async () => ask('eth_sendTransaction', 'B')), /may still reach your wallet/)
+    gas.resolve()
+    await assert.rejects(first, /stopped waiting/)
+    assert.equal(await tracker.submit({ text: 'B' }, async () => ask('eth_sendTransaction', 'B')), true)
+    assert.deepEqual(asked, ['B'])
+
+    // Stopped while the wallet shows its signature request: the transaction does not follow
+    const second = tracker.submit({ text: 'C' }, async assertWanted => {
+        await ask('eth_signTypedData_v4', 'C signature', signature.promise)
+        assertWanted()
+        await ask('eth_sendTransaction', 'C')
+    })
+    await settle()
+    tracker.stop()
+    assert.equal(await tracker.submit({ text: 'D' }, async () => ask('eth_sendTransaction', 'D')), true)
+    signature.resolve()
+    await assert.rejects(second, /stopped waiting/)
+    assert.deepEqual(asked, ['B', 'C signature', 'D'])
+})
+
+test('a request outside the tracker works after another one has ended', async () => {
+    const tracker = createTracker()
+    const ask = () => tracker.ask('eth_sendTransaction', async () => '0xhash')
+    await tracker.submit({ text: 'deposit' }, ask)
+    assert.equal(await ask(), '0xhash')
+})

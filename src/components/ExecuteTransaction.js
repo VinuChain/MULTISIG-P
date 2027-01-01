@@ -120,7 +120,7 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
             </div>}
             {action == 'waiting' && <p>There are enough signatures. You can execute this transaction once the multisig has used the earlier nonces.</p>}
             {action == 'not-owner' && <p>This transaction needs more signatures, and the connected account is not an owner of the multisig.</p>}
-            {pending && pending.key === hash && <p>Confirm the request in your wallet, then wait until it is mined.</p>}
+            {pending?.key && pending.key === hash && <p>Confirm the request in your wallet, then wait until it is mined.</p>}
             {action == 'unavailable' && <p>Waiting for the multisig and the wallet to answer.{pollError && ' The last request failed: ' + quoteText(pollError.message ?? pollError, 140)}</p>}
 
             {action != 'blocked' && <a className="button" download={formatTransactionFilename(transactionInfo)} href={'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(transactionInfo))}>Export Transaction</a>}

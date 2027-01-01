@@ -300,3 +300,19 @@ test('a deeply nested list is read or refused quickly', () => {
     nested.inputInfo[0].value = formatInput(nested.inputInfo[0].value)
     assert.equal(describeCall(nested).status, 'verified')
 })
+
+test('a list that cannot fit in the call data is refused quickly', () => {
+    const list = '[' + Array(140000).fill(1).join(',') + ']'
+    const selector = ethers.utils.id('f(uint256[])').slice(0, 10)
+    for (const file of [
+        { functionName: 'f(uint256[])', data: selector, inputInfo: [{ value: list }] },
+        { functionName: 'f(uint256' + '[1]'.repeat(80000) + ')', data: selector, inputInfo: [{ value: '1' }] }
+    ]) {
+        const start = Date.now()
+        assert.notEqual(describeCall(file).status, 'verified')
+        assert.ok(Date.now() - start < 1500)
+    }
+    // The smallest possible call data for a list still fits
+    assert.equal(describeCall(build('f(uint256[] a)', [Array(500).fill('0')])).status, 'verified')
+    assert.equal(describeCall(build('f(bool[][] a)', [Array(500).fill([])])).status, 'verified')
+})

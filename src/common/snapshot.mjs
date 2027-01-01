@@ -102,7 +102,9 @@ export function pollSnapshot({ load, onSnapshot, onError, interval = 3000, timeo
 // wallet has dropped it, and then calls `stop`.
 export function createTracker(onChange = () => {}) {
     let pending = null
-    let assertWanted = () => {}
+    // The last submission, until it has ended. That can be after `stop`. `isAtWallet` means that the wallet has
+    // its request, so that it cannot ask for another one.
+    let current = null
 
     function change(newPending) {
         pending = newPending
@@ -122,25 +124,37 @@ export function createTracker(onChange = () => {}) {
         // afterwards waits for the node before it returns the hash.
         async ask(method, request) {
             const isTransaction = method == 'eth_sendTransaction'
-            if (isTransaction || method.startsWith('eth_signTypedData')) assertWanted()
-            const id = pending?.id
+            if (!current || !(isTransaction || method.startsWith('eth_signTypedData'))) return request()
+            const submission = current
+            submission.assertWanted()
+            submission.isAtWallet = true
             const answer = await request()
-            if (isTransaction && id && pending?.id === id) change({ ...pending, hash: answer })
+            if (isTransaction && pending?.id === submission.id) change({ ...pending, hash: answer })
+            // After a signature, the transaction follows
+            if (!isTransaction) submission.isAtWallet = false
             return answer
         },
         // Returns false if another request is pending. `send` gets a function that throws after `stop`, or if
         // `isWanted` returns false.
         async submit({ text, key, isWanted = () => true }, send) {
             if (pending) return false
+            // It would be taken for the new request
+            if (current && !current.isAtWallet) {
+                throw new Error('The request that you stopped may still reach your wallet. Wait a moment and try again, or reload the page.')
+            }
             const id = Date.now() + '-' + Math.random()
-            change({ id, text, key })
-            try {
-                const assertThis = () => {
+            const submission = {
+                id,
+                isAtWallet: false,
+                assertWanted() {
                     if (pending?.id !== id) throw new Error('Not sent, because you stopped waiting for it.')
                     if (!isWanted()) throw new Error('Not sent, because you left the screen.')
                 }
-                assertWanted = assertThis
-                const result = await send(assertThis)
+            }
+            current = submission
+            change({ id, text, key })
+            try {
+                const result = await send(submission.assertWanted)
                 try {
                     await result?.transactionResponse?.wait()
                 } catch (e) {
@@ -150,6 +164,7 @@ export function createTracker(onChange = () => {}) {
                 }
                 return true
             } finally {
+                if (current === submission) current = null
                 finish(id)
             }
         }

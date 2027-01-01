@@ -61,7 +61,10 @@ export default function SafeManagement() {
         if (!provider || !restoredHash) return
         const timer = setInterval(async () => {
             try {
-                if (await provider.getTransactionReceipt(restoredHash)) tracker.finish(restoredId)
+                const receipt = await provider.getTransactionReceipt(restoredHash)
+                if (!receipt) return
+                tracker.finish(restoredId)
+                if (receipt.status === 0) setError(new Error('Your request from before the reload failed. Transaction: ' + restoredHash))
             } catch (e) {
                 console.log(e)
             }
@@ -125,7 +128,7 @@ export default function SafeManagement() {
             {pending && <div className="notification is-info" style={{overflowWrap: 'anywhere'}}>
                 <p>Your last request is not finished: {pending.text}. If your wallet asks for something, it is for this request.</p>
                 {pending.hash && <p>Transaction: {pending.hash}</p>}
-                <p>If your wallet shows that it was rejected, dropped or replaced, you can stop waiting for it.</p>
+                <p>If your wallet shows that it was finished, rejected, dropped or replaced, you can stop waiting for it.</p>
                 <button className="button" onClick={tracker.stop}>Stop waiting</button>
             </div>}
             {safe ? <>
@@ -142,7 +145,7 @@ export default function SafeManagement() {
                     {!safeFactory && <p>No SafeFactory deployed</p>}
                     {
                         safeFactory && showChoice == 'deploy' && <div>
-                            <SafeDeployer safeFactory={safeFactory} setSafe={connectSafe} setError={setError} />
+                            <SafeDeployer safeFactory={safeFactory} setSafe={connectSafe} setError={setError} tracker={tracker} pending={pending} />
                         </div>
                     }
                     { ethAdapter && showChoice == 'connect' &&

@@ -236,6 +236,14 @@ function listValues(param, label, value, isTrusted) {
     }]
 }
 
+// Every item of a list takes at least 32 bytes in the call data
+function countItems(value) {
+    return Array.isArray(value) ? value.reduce((sum, item) => sum + countItems(item), value.length) : 0
+}
+
+// Far more than any real function has, and longer ones take seconds to read
+const MAX_FUNCTION_LENGTH = 20000
+
 // A transaction file describes its call twice: `functionName` and `inputInfo` are text, `data` is
 // what the multisig approves. Only `data` can be trusted, so everything returned here is decoded
 // from it, except `claimedName`, which is the file's own name for an argument.
@@ -250,7 +258,7 @@ export function describeCall({ data, functionName, inputInfo }) {
     if (!ethers.utils.isHexString(data)) return mismatch
 
     // The form that the builder writes. Anything else can take long to read, or hide text behind the function.
-    if (typeof functionName != 'string' || !/^[\w$]+\([^\s]*\)$/.test(functionName)) return unknown
+    if (typeof functionName != 'string' || functionName.length > MAX_FUNCTION_LENGTH || !/^[\w$]+\([^\s]*\)$/.test(functionName)) return unknown
 
     let contractInterface, fragment
     try {
@@ -271,6 +279,7 @@ export function describeCall({ data, functionName, inputInfo }) {
 
         // Compare before decoding: decoding calldata nobody has checked can take very long.
         const values = fragment.inputs.map((input, i) => parseInput(input, inputInfo[i].value))
+        if (fragment.inputs.some(({ baseType }, i) => baseType == 'array' && countItems(values[i]) * 64 > calldata.length)) return mismatch
         if (contractInterface.encodeFunctionData(fragment, values) !== calldata) return mismatch
         const decoded = contractInterface.decodeFunctionData(fragment, calldata)
         if (decoded.length !== fragment.inputs.length) return mismatch
