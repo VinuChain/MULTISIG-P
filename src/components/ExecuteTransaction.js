@@ -1,16 +1,10 @@
-import { describeCall, showText } from "@/common/calldata.mjs"
+import { describeCall, quoteText, showText } from "@/common/calldata.mjs"
+import { compareNonce, getNextAction, toSafeTransactionData } from "@/common/transaction.mjs"
 import { maybeFormatEther } from "@/common/utils"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 
 function formatTransactionFilename(transaction) {
-    if (!transaction) return 'empty_transaction.json'
-
-    if (transaction.name) return transaction.name.replace(' ', '_') + '.json'
-
-    if (transaction.functionName) return transaction.functionName.replace(' ', '_').replace(/\(.+\)/g, '') + '_' + transaction.nonce + '.json'
-
-    return 'transaction_' + transaction.nonce + '.json'
-    
+    return (transaction.name || 'transaction_' + transaction.nonce).replace(/[^\w.-]+/g, '_') + '.json'
 }
 
 export default function ExecuteTransaction({ safe, provider, transaction: transactionInfo, setError }) {
@@ -25,19 +19,7 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
         if (!transactionInfo) return
 
         try {
-            const safeTransactionData = {
-                to: transactionInfo.to,
-                value: transactionInfo.value,
-                nonce : transactionInfo.nonce
-            }
-            if (transactionInfo.type == 'contract') {
-                safeTransactionData.data = transactionInfo.data
-            } else if (transactionInfo.type == 'simple') {
-                safeTransactionData.data = '0x'
-            } else {
-                throw new Error('Unknown transaction type: ' + transactionInfo.type)
-            }
-            const newSafeTransaction = await safe.createTransaction({safeTransactionData})
+            const newSafeTransaction = await safe.createTransaction({safeTransactionData: toSafeTransactionData(transactionInfo)})
             setSafeTransaction(newSafeTransaction)
 
             const safeTxHash = await safe.getTransactionHash(newSafeTransaction)
@@ -83,17 +65,20 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
         return () => clearInterval(interval)
       }, [])
 
-    const call = transactionInfo?.type == 'contract' ? describeCall(transactionInfo) : null
-    const isMismatch = call?.status == 'mismatch'
-
-    const alreadySigned = approvers && approvers.includes(signerAddress)
-    const canSign = !isMismatch && signerAddress && !approvers.includes(signerAddress) && safeTransaction && threshold && approvers.length < threshold - 1
-    const canExecute = !isMismatch && (threshold && signerAddress && 
-        (approvers.length >= threshold - 1 && !approvers.includes(signerAddress)) ||
-        (approvers.length >= threshold && approvers.includes(signerAddress)))
+    // The screen redraws every 3 seconds, so decode only when the transaction changes.
+    const call = useMemo(() => transactionInfo.type == 'contract' ? describeCall(transactionInfo) : null, [transactionInfo])
+    const action = getNextAction({
+        transaction: transactionInfo,
+        call,
+        isReady: Boolean(safeTransaction),
+        signerAddress,
+        approvers,
+        threshold
+    })
+    const nonceState = compareNonce(transactionInfo.nonce, safeNonce)
 
     async function signOnChain () {
-        if (!canSign) return
+        if (action != 'sign') return
         setError(null)
         try {
             const transactionHash = await safe.getTransactionHash(safeTransaction)
@@ -108,7 +93,7 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
     }
 
     async function execute() {
-        if (!canExecute) return
+        if (action != 'execute') return
 
         try {
             await safe.executeTransaction(safeTransaction)
@@ -121,67 +106,50 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
 
     return (
         <div>
-            <div className="content box">            
+            <div className="content box" style={{overflowWrap: 'anywhere'}}>
                 <h4>Transaction Info</h4>
-                        <p style={{overflowWrap: 'anywhere'}}>Name: {showText(transactionInfo?.name || 'N/A')}</p>
-                        <p>Type: {transactionInfo?.type == 'simple' ? 'Transfer' : 'Contract call'}</p>
-                        <p>Tokens with transaction (VC): {maybeFormatEther(transactionInfo.value)}</p>
-                        <p>To: {transactionInfo.to}</p>
-                        <p>Nonce: {transactionInfo.nonce}</p>
-                        <p>Hash: {transactionHash}</p>
-                        {
-                            transactionInfo?.nonce && safeNonce && (
-                                safeNonce > transactionInfo?.nonce ?
-                                <p>Safe nonce is higher than transaction nonce. Either the transaction has been executed or another transaction with the same nonce took its place.</p> :
-                                <p>Signers: {
-                                    approvers ? (approvers.join(', ')
-                                    + ' (' + approvers.length + '/' + threshold + ')') : 'None'
-                                }</p>
-                            )
-                            
-                        }
-                {
-                    call && <>
-                        {call.status == 'verified' && <>
-                            <p style={{overflowWrap: 'anywhere'}}>Function: {call.functionName}</p>
-                            <p>Arguments, read from the call data:</p>
-                            <ul style={{overflowWrap: 'anywhere'}}>
-                                {
-                                    call.args.map((arg, i) => (
-                                        <li key={i}>{arg.name + ' (' + arg.type + ')'}: {arg.value}</li>
-                                    ))
-                                }
-                            </ul>
-                            <p>The function and argument names come from the transaction file. Check them against the contract at the address above.</p>
-                        </>}
-                        {call.status == 'mismatch' && <p className="notification is-danger">Do not sign. The function and arguments in this transaction file do not match the call data the multisig would approve. Ask the person who sent the file to build it again.</p>}
-                        {call.status == 'unknown' && <p className="notification is-warning">This transaction file does not describe its call, so the function and arguments cannot be shown. Only sign if you have decoded the call data below yourself.</p>}
-                        <p>Call data:</p>
-                        <pre style={{whiteSpace: 'pre-wrap', wordBreak: 'break-all'}}>{showText(JSON.stringify(transactionInfo.data))}</pre>
-                    </>
-                }
-                
-                
+                <p>Multisig: {transactionInfo.safeAddress}</p>
+                <p>Type: {transactionInfo.type == 'simple' ? 'Transfer' : 'Contract call'}</p>
+                <p>Tokens with transaction (VC): {maybeFormatEther(transactionInfo.value)}</p>
+                <p>To: {transactionInfo.to}</p>
+                <p>Nonce: {transactionInfo.nonce}</p>
+                <p>Hash: {transactionHash}</p>
+                {nonceState == 'used' && <p>Safe nonce is higher than transaction nonce. Either the transaction has been executed or another transaction with the same nonce took its place.</p>}
+                {nonceState == 'future' && <p className="notification is-warning">This transaction can only be executed after the multisig has used every nonce from {safeNonce} to {transactionInfo.nonce - 1}.</p>}
+                {(nonceState == 'next' || nonceState == 'future') && <p>Signers: {approvers.join(', ') + ' (' + approvers.length + '/' + threshold + ')'}</p>}
+                {call && <>
+                    {call.status == 'verified' && <>
+                        <p>Function: {call.functionName}</p>
+                        <p>Selector: {call.selector}</p>
+                        {call.args.length > 0 && <p>Arguments, read from the call data:</p>}
+                        <ul style={{whiteSpace: 'pre-wrap'}}>
+                            {call.args.map((arg, i) => (
+                                <li key={i}>{arg.label + ' (' + arg.type + '): ' + arg.value}{arg.claimedName && <em>{' (the file calls it ' + quoteText(arg.claimedName) + ', not checked)'}</em>}</li>
+                            ))}
+                        </ul>
+                        {!call.isStandard && <p className="notification is-warning">Check this function against the source of the contract at the address above before you sign. The function name comes from the transaction file, and different functions can share the selector {call.selector}.</p>}
+                    </>}
+                    {call.status == 'mismatch' && <p className="notification is-danger">This transaction cannot be signed here. The function and arguments in the file do not match the call data the multisig would approve. Ask the person who sent the file to build it again.</p>}
+                    {call.status == 'unknown' && <p className="notification is-danger">This transaction cannot be signed here. The file does not describe its call, so there is nothing to check the call data against. Ask the person who sent the file to build it again.</p>}
+                    <p>Call data:</p>
+                    <pre style={{whiteSpace: 'pre-wrap', wordBreak: 'break-all'}}>{showText(transactionInfo.data)}</pre>
+                </>}
+                {transactionInfo.name && <p>Name given by the file, not checked: {quoteText(transactionInfo.name)}</p>}
             </div>
-            { isMismatch ? null : alreadySigned ? 
-                <p>You have already signed this transaction. Export the transaction and send it to the other members of the multisig.</p>
-                : (
-                    canSign ? (<div>
-                        <p>You can now sign the transaction.</p>
-                        <button className="button is-primary" onClick={signOnChain}>Sign On-Chain</button>
-                    </div>) : (
-                        canExecute ? (<div>
-                            <p>There are enough signatures to execute the transaction.</p>
-                            <p className="is-info">Note: Executing the transaction counts as signing it.</p>
-                            <button className="button is-primary" onClick={execute}>Execute</button>
-                        </div>)
-                     : <p className="is-error">Error interfacing with the multisig.</p>
-                    )
-                )
-            }
-            
-            {!isMismatch && <a className="button" download={formatTransactionFilename(transactionInfo)} href={'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(transactionInfo))}>Export Transaction</a>}
-            
+            {action == 'signed' && <p>You have already signed this transaction. Export the transaction and send it to the other members of the multisig.</p>}
+            {action == 'sign' && <div>
+                <p>You can now sign the transaction.</p>
+                <button className="button is-primary" onClick={signOnChain}>Sign On-Chain</button>
+            </div>}
+            {action == 'execute' && <div>
+                <p>There are enough signatures to execute the transaction.</p>
+                <p className="is-info">Note: Executing the transaction counts as signing it.</p>
+                <button className="button is-primary" onClick={execute}>Execute</button>
+            </div>}
+            {action == 'unavailable' && <p className="is-error">Error interfacing with the multisig.</p>}
+
+            {action != 'blocked' && <a className="button" download={formatTransactionFilename(transactionInfo)} href={'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(transactionInfo))}>Export Transaction</a>}
+
         </div>
     )
 }

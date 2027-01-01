@@ -1,4 +1,3 @@
-import { useTransactionHistory } from "@/common/state"
 const ethers = require('ethers')
 import { useState } from "react"
 
@@ -8,7 +7,6 @@ export default function SimpleTransfer({ safe, setTransaction }) {
     const [to, setTo] = useState('')
     const [value, setValue] = useState('0')
     const [transactionName, setTransactionName] = useState('')
-    const { addToTransactionHistory } = useTransactionHistory()
 
     async function buildTransaction() {
         const nonce = await safe.getNonce()
@@ -25,7 +23,6 @@ export default function SimpleTransfer({ safe, setTransaction }) {
             version : config.schemaVersion
         }
         setTransaction(transaction)
-        addToTransactionHistory(transaction)
     }
     return <div>
         <label htmlFor="to">To</label>

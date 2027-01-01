@@ -1,13 +1,13 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import ExecuteTransaction from "./ExecuteTransaction"
 import ContractManager from "./ContractManager"
 import SimpleTransfer from "./SimpleTransfer"
 import DepositEther from "./DepositEther"
 import { useTransactionHistory } from "@/common/state"
+import { quoteText } from "@/common/calldata.mjs"
+import { parseTransaction } from "@/common/transaction.mjs"
 
 import config from "@/config"
-
-const ethers = require('ethers')
 
 export default function TransactionManager ({ safe, setError, provider }) {
     const [transaction, setTransaction] = useState(null)
@@ -26,24 +26,9 @@ export default function TransactionManager ({ safe, setError, provider }) {
         loadSafeAddress()
     }, [safe])
 
-    async function handleFileTransactionChange(e) {
+    async function openNewTransaction(raw) {
         try {
-            const file = e.target.files[0]
-            const text = await file.text()
-            const transaction = JSON.parse(text)
-
-            if (!transaction.version || transaction.version < config.schemaVersion) {
-                throw new Error('Unsupported transaction version.')
-            }
-
-            if (!Number.isSafeInteger(transaction.nonce) || typeof (transaction.name ?? '') != 'string') {
-                throw new Error('Invalid transaction file.')
-            }
-
-            if (transaction.value) {
-                transaction.value = ethers.BigNumber.from(transaction.value)
-            }
-
+            const transaction = parseTransaction(raw, { safeAddress: await safe.getAddress(), schemaVersion: config.schemaVersion })
             addToTransactionHistory(transaction)
             setTransaction(transaction)
             setError(null)
@@ -52,8 +37,24 @@ export default function TransactionManager ({ safe, setError, provider }) {
         }
     }
 
-    const relevantCachedTransactions =
-        transactionHistory ? transactionHistory.filter(transaction => transaction?.safeAddress == safeAddress) : []
+    async function handleFileTransactionChange(e) {
+        try {
+            const file = e.target.files[0]
+            const text = await file.text()
+            await openNewTransaction(JSON.parse(text))
+        } catch (e) {
+            setError(e)
+        }
+    }
+
+    // Leaves out transactions of other multisigs and entries that are not valid.
+    const relevantCachedTransactions = useMemo(() => (transactionHistory || []).flatMap(cached => {
+        try {
+            return [{ cached, transaction: parseTransaction(cached, { safeAddress, schemaVersion: config.schemaVersion }) }]
+        } catch {
+            return []
+        }
+    }), [transactionHistory, safeAddress])
 
     return (
         <div>
@@ -88,8 +89,8 @@ export default function TransactionManager ({ safe, setError, provider }) {
                                 <option value="transfer">Transfer native tokens from the multisig</option>
                             </select>
                         </div>
-                        {callChoice == 'contract' && <ContractManager provider={provider} safe={safe} setTransaction={setTransaction} setError={setError} />}
-                        {callChoice == 'transfer' && <SimpleTransfer safe={safe} setTransaction={setTransaction} />}
+                        {callChoice == 'contract' && <ContractManager provider={provider} safe={safe} setTransaction={openNewTransaction} setError={setError} />}
+                        {callChoice == 'transfer' && <SimpleTransfer safe={safe} setTransaction={openNewTransaction} />}
                     </div>}
                     {showChoice == 'transaction' && <div className="file">
                     <label className="file-label">
@@ -108,14 +109,14 @@ export default function TransactionManager ({ safe, setError, provider }) {
 
                 </div>
             }
-            {relevantCachedTransactions?.length > 0 && !transaction && <>
+            {relevantCachedTransactions.length > 0 && !transaction && <>
                 <p>Or use a cached transaction:</p>
                 <div>
-                    {relevantCachedTransactions.map((transaction, index) => {
+                    {relevantCachedTransactions.map(({ cached, transaction }, index) => {
                         return <span key={index}>
-                            <p style={{verticalAlign: 'center'}}>{transaction?.name || 'N/A'}</p>
+                            <p style={{verticalAlign: 'center'}}>{transaction.name ? quoteText(transaction.name) : 'N/A'}</p>
                             <button className="button is-success" onClick={() => setTransaction(transaction)}>Use</button>
-                            <button className="button is-warning" onClick={() => removeFromTransactionHistory(transaction)}>Remove</button>
+                            <button className="button is-warning" onClick={() => removeFromTransactionHistory(cached)}>Remove</button>
                         </span>
                     })}
                 </div>

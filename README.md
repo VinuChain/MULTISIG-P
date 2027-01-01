@@ -9,4 +9,4 @@ The main page is in [src/app/page.js](src/app/page.js). It renders [Main](src/co
 
 ## Checks
 
-Run `yarn lint` and `yarn build`. To preview the production build locally, run `yarn start` after the build finishes.
+Run `yarn test`, `yarn lint` and `yarn build`. To preview the production build locally, run `yarn start` after the build finishes.

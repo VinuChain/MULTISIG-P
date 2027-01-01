@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 
-import { useTransactionHistory } from "@/common/state"
+import { parseInput } from "@/common/calldata.mjs"
 
 const ethers = require('ethers')
 
@@ -11,7 +11,6 @@ export default function TransactionBuilder ( { contract, setTransaction, safe, s
     const [value, setValue] = useState('0')
     const [inputs, setInputs] = useState([])
     const [transactionName, setTransactionName] = useState('')
-    const { addToTransactionHistory } = useTransactionHistory()
 
     useEffect(() => {
         if (!chosenFunction && contract.interface.functions) {
@@ -37,9 +36,11 @@ export default function TransactionBuilder ( { contract, setTransaction, safe, s
 
     async function buildTransaction() {
         let encodedTransaction = null
-        
+        let values = []
+
         try {
-            encodedTransaction = contract.interface.encodeFunctionData(chosenFunction, inputs)
+            values = functions[chosenFunction].inputs.map((input, i) => parseInput(input, inputs[i]))
+            encodedTransaction = contract.interface.encodeFunctionData(chosenFunction, values)
             setError(null)
         } catch (e) {
             setError(e)
@@ -51,7 +52,7 @@ export default function TransactionBuilder ( { contract, setTransaction, safe, s
             inputInfo.push({
                 'name': functions[chosenFunction].inputs[i].name,
                 'type': functions[chosenFunction].inputs[i].type,
-                'value': inputs[i]
+                'value': values[i]
             })
         }
 
@@ -71,14 +72,13 @@ export default function TransactionBuilder ( { contract, setTransaction, safe, s
         }
 
         setTransaction(transaction)
-        addToTransactionHistory(transaction)
     }
 
     return (
         <div>
             <p className="is-success">ABI loaded successfully. Choose the function to call.</p>
             
-            <p className="is-warning">Note: All numerical values (except transaction value) must be inserted in integer format!</p>
+            <p className="is-warning">Note: All numerical values (except transaction value) must be inserted in integer format! Write arrays and tuples as JSON lists, with large numbers in quotes, such as [&quot;1&quot;, &quot;2&quot;].</p>
             <select className="select" onChange={e => setChosenFunction(e.target.value)} value={chosenFunction}>
                 {(
                     Object.keys(functions))
