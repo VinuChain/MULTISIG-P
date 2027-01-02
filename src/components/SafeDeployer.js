@@ -17,11 +17,13 @@ export default function SafeDeployer ({safeFactory, setSafe, setError, tracker, 
 
     const { addToMultisigHistory } = useMultisigHistory()
     async function deploy() {
+        setError(null)
         const safeAccountConfig = {
-            owners,
-            threshold
-          }
-          
+            // Only the owners on the screen: the list can still hold more, from before their number was lowered
+            owners: Array.from({ length: numOwners || 1 }, (_, i) => owners[i] ?? ''),
+            threshold: Number(threshold)
+        }
+
         try {
             let safeSdk
             const wasSent = await tracker.submit({ text: 'Deploy a multisig', key: DEPLOY_KEY, isWanted: () => isMounted.current }, async () => {
@@ -29,10 +31,9 @@ export default function SafeDeployer ({safeFactory, setSafe, setError, tracker, 
             })
             if (wasSent !== true) return // another one is running, or SafeManagement follows this one
             setNewSafe(safeSdk)
-            setError(null)
             addToMultisigHistory(await safeSdk.getAddress())
         } catch (e) {
-            setError(e)
+            setError(isMounted.current ? e : new Error('Deploy a multisig: ' + (e?.message ?? e)))
         }
     }
 

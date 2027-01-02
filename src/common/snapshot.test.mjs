@@ -351,6 +351,22 @@ test('a transaction that was sent stays pending if the node does not confirm it'
     }
 })
 
+test('a deployment that the wallet sent again with a higher fee is followed under its new hash', async () => {
+    const states = []
+    const tracker = createTracker(state => states.push(state))
+    // protocol-kit waits for the receipt itself, so the error comes from `send`
+    const send = cancelled => async () => {
+        await tracker.ask('eth_sendTransaction', async () => '0xfirst')
+        throw Object.assign(new Error('transaction was replaced'), { code: 'TRANSACTION_REPLACED', cancelled, receipt: { status: 1, transactionHash: '0xsecond' } })
+    }
+    assert.equal(await tracker.submit({ text: 'deploy', key: 'deploy' }, send(false)), 'unconfirmed')
+    const { hash, isRestored, key } = states.at(-1)
+    assert.deepEqual([hash, isRestored, key], ['0xsecond', true, 'deploy'])
+    tracker.finish(states.at(-1).id)
+    await assert.rejects(tracker.submit({ text: 'deploy', key: 'deploy' }, send(true)), /replaced/)
+    assert.equal(states.at(-1), null)
+})
+
 test('a stopped request is named until the wallet has answered it', async () => {
     for (const isRejected of [false, true]) {
         const states = []

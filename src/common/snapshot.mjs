@@ -107,6 +107,9 @@ export function getDeployedAddress(receipt) {
     return ethers.utils.getAddress(ethers.utils.hexDataSlice(log.topics[1] ?? log.data, 12, 32))
 }
 
+// True if the wallet sent the same call again with a higher fee, and it was mined
+const isRepriced = e => e?.code == 'TRANSACTION_REPLACED' && e.cancelled === false && e.receipt?.status === 1
+
 // Follows one wallet request at a time. `onChange` gets the pending one, { id, text, key, hash }, or null, and
 // the texts of the stopped ones that the wallet can still show.
 // There is no time limit, because a transaction can still be mined much later. Only the user can know that the
@@ -158,8 +161,8 @@ export function createTracker(onChange = () => {}) {
             return answer
         },
         // Returns true if it was mined, false if another request is pending, and 'unconfirmed' if it was sent but
-        // the node did not say what happened. It then stays pending until `finish`. `send` gets a function that throws after `stop`, or if
-        // `isWanted` returns false.
+        // its result is not known here. It then stays pending until `finish`. `send` gets a function that throws
+        // after `stop`, or if `isWanted` returns false.
         async submit({ text, key, isWanted = () => true }, send) {
             if (pending) return false
             // It would be taken for the new request
@@ -182,13 +185,16 @@ export function createTracker(onChange = () => {}) {
                 try {
                     await result?.transactionResponse?.wait()
                 } catch (e) {
-                    // The wallet sent the same call again with a higher fee
-                    const isRepriced = e?.code == 'TRANSACTION_REPLACED' && e.cancelled === false && e.receipt?.status === 1
-                    if (!isRepriced) throw e
+                    if (!isRepriced(e)) throw e
                 }
                 finish(id)
                 return true
             } catch (e) {
+                // `send` was waiting for the first transaction, so its result is missing. The new one has it.
+                if (isRepriced(e) && pending?.id === id) {
+                    change({ ...pending, hash: e.receipt.transactionHash, isRestored: true })
+                    return 'unconfirmed'
+                }
                 // Without a receipt, a transaction that was sent can still be mined, for example if the node did not answer
                 if (!submission.hash || e?.receipt || e?.code == 'TRANSACTION_REPLACED' || pending?.id !== id) {
                     finish(id)

@@ -78,10 +78,13 @@ export default function SafeManagement() {
 
     useEffect(() => {
         if (!provider || !restoredHash) return
+        let isActive = true
         const timer = setInterval(async () => {
             try {
                 const receipt = await provider.getTransactionReceipt(restoredHash)
-                if (!receipt) return
+                // An earlier check has reported it, or the user stopped waiting
+                if (!receipt || !isActive) return
+                isActive = false
                 tracker.finish(restoredId)
                 if (receipt.status === 0) {
                     setError(new Error('Your last request failed: ' + restoredText + '. Transaction: ' + restoredHash))
@@ -95,7 +98,10 @@ export default function SafeManagement() {
                 console.log(e)
             }
         }, 5000)
-        return () => clearInterval(timer)
+        return () => {
+            isActive = false
+            clearInterval(timer)
+        }
     }, [provider, restoredHash, restoredId, restoredText, restoredKey])
 
     // A multisig that loads late must not replace the one on the screen
@@ -125,8 +131,8 @@ export default function SafeManagement() {
     }
 
     function formatError(e) {
-        if (e.message.length <= 300) return e.message
-        return e.message.substring(0, 300) + '...'
+        const text = String(e?.message ?? e)
+        return text.length <= 300 ? text : text.substring(0, 300) + '...'
     }
 
     useEffect(() => {
