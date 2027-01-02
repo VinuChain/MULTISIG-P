@@ -1,32 +1,31 @@
-import { useTransactionHistory } from "@/common/state"
 const ethers = require('ethers')
 import { useState } from "react"
 
 import config from "@/config"
 
-export default function SimpleTransfer({ safe, setTransaction }) {
+export default function SimpleTransfer({ safe, openNewTransaction }) {
     const [to, setTo] = useState('')
     const [value, setValue] = useState('0')
     const [transactionName, setTransactionName] = useState('')
-    const { addToTransactionHistory } = useTransactionHistory()
 
-    async function buildTransaction() {
-        const nonce = await safe.getNonce()
-        const transaction = {
-            to,
-            value: ethers.utils.parseEther(value),
-            inputInfo : null,
-            functionName : 'transfer',
-            nonce,
-            data: '',
-            type : 'simple',
-            name : transactionName || ('transfer_' + to + '_' + nonce),
-            safeAddress: await safe.getAddress(),
-            version : config.schemaVersion
-        }
-        setTransaction(transaction)
-        addToTransactionHistory(transaction)
+    function buildTransaction() {
+        return openNewTransaction(async () => {
+            const nonce = await safe.getNonce()
+            return {
+                to,
+                value: ethers.utils.parseEther(value),
+                inputInfo : null,
+                functionName : 'transfer',
+                nonce,
+                data: '',
+                type : 'simple',
+                name : transactionName || ('transfer_' + to + '_' + nonce),
+                safeAddress: await safe.getAddress(),
+                version : config.schemaVersion
+            }
+        })
     }
+
     return <div>
         <label htmlFor="to">To</label>
         <input className="input" type="text" id="to" value={to} onChange={e => setTo(e.target.value)} />

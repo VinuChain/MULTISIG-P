@@ -1,21 +1,23 @@
 import { useEffect, useState } from "react"
 
-import { useTransactionHistory } from "@/common/state"
+import { formatInput, parseInput } from "@/common/calldata.mjs"
 
 const ethers = require('ethers')
 
 import config from "@/config"
 
-export default function TransactionBuilder ( { contract, setTransaction, safe, setError } ) {
+export default function TransactionBuilder ( { contract, openNewTransaction, safe } ) {
     const [chosenFunction, setChosenFunction] = useState('')
     const [value, setValue] = useState('0')
     const [inputs, setInputs] = useState([])
     const [transactionName, setTransactionName] = useState('')
-    const { addToTransactionHistory } = useTransactionHistory()
+
+    const functions = contract?.interface?.functions || {}
+    const choices = Object.keys(functions).filter(f => functions[f].stateMutability == 'nonpayable' || functions[f].stateMutability == 'payable')
 
     useEffect(() => {
-        if (!chosenFunction && contract.interface.functions) {
-            setChosenFunction(Object.keys(contract.interface.functions)[0])
+        if (!chosenFunction && choices.length > 0) {
+            setChosenFunction(choices[0])
         }
     }, [contract])
 
@@ -27,73 +29,48 @@ export default function TransactionBuilder ( { contract, setTransaction, safe, s
         }
     }, [chosenFunction])
     
-    const functions = contract?.interface?.functions || {}
-
     function updateInput(i, value) {
         const newInputs = [...inputs]
         newInputs[i] = value
         setInputs(newInputs)
     }
 
-    async function buildTransaction() {
-        let encodedTransaction = null
-        
-        try {
-            encodedTransaction = contract.interface.encodeFunctionData(chosenFunction, inputs)
-            setError(null)
-        } catch (e) {
-            setError(e)
-            return
-        }
+    function buildTransaction() {
+        return openNewTransaction(async () => {
+            const { inputs: params } = functions[chosenFunction]
+            const values = params.map((input, i) => parseInput(input, inputs[i]))
+            const nonce = await safe.getNonce()
 
-        const inputInfo = []
-        for (let i = 0; i < inputs.length; i++) {
-            inputInfo.push({
-                'name': functions[chosenFunction].inputs[i].name,
-                'type': functions[chosenFunction].inputs[i].type,
-                'value': inputs[i]
-            })
-        }
-
-        const nonce = await safe.getNonce()
-
-        const transaction = {
-            to : contract.address,
-            value : ethers.utils.parseEther(value),
-            inputInfo,
-            functionName : chosenFunction,
-            nonce,
-            data: encodedTransaction,
-            name : transactionName || (chosenFunction + '_' + nonce),
-            type : 'contract',
-            safeAddress: await safe.getAddress(),
-            version : config.schemaVersion
-        }
-
-        setTransaction(transaction)
-        addToTransactionHistory(transaction)
+            return {
+                to : contract.address,
+                value : ethers.utils.parseEther(value),
+                inputInfo : params.map(({ name, type }, i) => ({ name, type, value: formatInput(values[i]) })),
+                functionName : chosenFunction,
+                nonce,
+                data: contract.interface.encodeFunctionData(chosenFunction, values),
+                name : transactionName || (chosenFunction + '_' + nonce),
+                type : 'contract',
+                safeAddress: await safe.getAddress(),
+                version : config.schemaVersion
+            }
+        })
     }
 
     return (
         <div>
             <p className="is-success">ABI loaded successfully. Choose the function to call.</p>
             
-            <p className="is-warning">Note: All numerical values (except transaction value) must be inserted in integer format!</p>
+            <p className="is-warning">Note: All numerical values (except transaction value) must be inserted in integer format! Write arrays and tuples as JSON lists, such as [1, 2] or [&quot;a&quot;, &quot;b&quot;].</p>
             <select className="select" onChange={e => setChosenFunction(e.target.value)} value={chosenFunction}>
-                {(
-                    Object.keys(functions))
-                        .filter(f => functions[f].stateMutability == 'nonpayable' || functions[f].stateMutability == 'payable')
-                        .map(funcName => (
-                            <option key={funcName} value={funcName}>{funcName}</option>
-                        )
-                )}
+                {choices.map(funcName => <option key={funcName} value={funcName}>{funcName}</option>)}
             </select>
+            {choices.length == 0 && <p>This contract has no function that can be called.</p>}
             {chosenFunction && <div>
                 <div className="box">
                     {functions[chosenFunction].inputs.map((input, i) =>
                         <div key={i}>
                             <label htmlFor={input.name || 'input' + i}>{(input.name || 'Input ' + i) + ' (' + input?.type + ') '}</label>
-                            <input className="input" type="text" value={inputs[input]} onChange={e => updateInput(i, e.target.value)}/>
+                            <input className="input" type="text" value={inputs[i] ?? ''} onChange={e => updateInput(i, e.target.value)}/>
                         </div>
                     )}
                 </div>

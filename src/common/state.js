@@ -1,39 +1,15 @@
+import { useMemo } from 'react'
 import { atom, useRecoilState } from 'recoil'
 import { recoilPersist } from 'recoil-persist'
+import { createConverter, readList } from './storage.mjs'
 
-const ethers = require('ethers')
-
-function customReplace(value) {
-    // Recursively replaces instances of BigNumber with their parsed value
-
-    if (!value) {
-        return value
-    } else if (value instanceof Array) {
-        return value.map(customReplace)
-    } else if (value.type == 'BigNumber') {
-        return ethers.BigNumber.from(value)
-    } else if (value instanceof Object) {
-        for (const [key, val] of Object.entries(value)) {
-            value[key] = customReplace(val)
-        }
-        return value
-    } else {
-        return value
-    }
-}
-
-const customConverter = {
-    stringify: (value) => {
-        return JSON.stringify(value)
-    },
-    parse: (value) => {
-        const parsed = JSON.parse(value)
-
-        return customReplace(parsed)
-    }
-}
-
-const { persistAtom } = recoilPersist({ converter : customConverter })
+// Values come back as plain JSON. parseTransaction turns a saved transaction into a usable one.
+const converter = createConverter(text => {
+    try {
+        localStorage.setItem('recoil-persist-damaged', text)
+    } catch {}
+})
+const { persistAtom } = recoilPersist({ converter })
 
 const multisigHistoryState = atom({
     key: 'multisigHistory',
@@ -47,33 +23,27 @@ const transactionHistoryState = atom({
     effects_UNSTABLE: [persistAtom],
 })
 
+// Stored data can be damaged
+const isAddress = value => typeof value == 'string'
+const isTransaction = value => Boolean(value) && typeof value == 'object'
+const toAddresses = value => readList(value, isAddress).list
+const toTransactions = value => readList(value, isTransaction).list
+
+// The updates below use the current list, because others may have changed it since the last render.
 function useMultisigHistory() {
     const [multisigHistory, setMultisigHistory] = useRecoilState(multisigHistoryState)
 
     function removeFromMultisigHistory(address) {
-        const index = multisigHistory.indexOf(address)
-        if (index > -1) {
-            let newHistory = [...multisigHistory]
-            newHistory.splice(index, 1)
-            setMultisigHistory(newHistory)
-        }
+        setMultisigHistory(current => toAddresses(current).filter(other => other !== address))
     }
 
     function addToMultisigHistory(address) {
-        // If it exists, remove from history
-        const index = multisigHistory.indexOf(address)
-        let newHistory = [...multisigHistory]
-        if (index > -1) {
-            newHistory.splice(index, 1)
-        }
-
-        // Add to history
-        newHistory.unshift(address)
-        setMultisigHistory(newHistory)
+        setMultisigHistory(current => [address, ...toAddresses(current).filter(other => other !== address)])
     }
 
     return {
-        multisigHistory,
+        isHistoryDamaged: converter.isDamaged || readList(multisigHistory, isAddress).isDamaged,
+        multisigHistory: [...new Set(toAddresses(multisigHistory))],
         addToMultisigHistory,
         removeFromMultisigHistory
     }
@@ -83,20 +53,16 @@ function useTransactionHistory() {
     const [transactionHistory, setTransactionHistory] = useRecoilState(transactionHistoryState)
 
     function addToTransactionHistory(transaction) {
-        setTransactionHistory([transaction, ...transactionHistory])
+        setTransactionHistory(current => [transaction, ...toTransactions(current)])
     }
 
     function removeFromTransactionHistory(transaction) {
-        const index = transactionHistory.indexOf(transaction)
-        if (index > -1) {
-            let newHistory = [...transactionHistory]
-            newHistory.splice(index, 1)
-            setTransactionHistory(newHistory)
-        }
+        setTransactionHistory(current => toTransactions(current).filter(other => other !== transaction))
     }
 
     return {
-        transactionHistory,
+        isHistoryDamaged: converter.isDamaged || readList(transactionHistory, isTransaction).isDamaged,
+        transactionHistory: useMemo(() => toTransactions(transactionHistory), [transactionHistory]),
         addToTransactionHistory,
         removeFromTransactionHistory
     }

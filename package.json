@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test": "node --test src/common/calldata.test.mjs src/common/snapshot.test.mjs src/common/storage.test.mjs src/common/transaction.test.mjs"
   },
   "dependencies": {
     "@safe-global/protocol-kit": "^1.3.0",

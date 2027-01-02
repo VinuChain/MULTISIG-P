@@ -3,7 +3,7 @@ const ethers = require('ethers')
 import TransactionBuilder from "./TransactionBuilder"
 import { useState } from "react"
 
-export default function ContractManager ({ provider, safe, setError, setTransaction }) {    
+export default function ContractManager ({ provider, safe, setError, openNewTransaction }) {
     const [contract, setContract] = useState(null)
     const [contractAddress, setContractAddress] = useState('')
     const [abiText, setAbiText] = useState('')
@@ -11,6 +11,8 @@ export default function ContractManager ({ provider, safe, setError, setTransact
     async function handleFileChange(e) {
         try {
             const file = e.target.files[0]
+            if (!file) return
+            e.target.value = '' // otherwise, choosing a corrected file with the same name does nothing
             const text = await file.text()
             setAbiText(text)
             setError(null)
@@ -43,7 +45,7 @@ export default function ContractManager ({ provider, safe, setError, setTransact
 
     return (
         contract ? (
-            <TransactionBuilder contract={contract} setTransaction={setTransaction} safe={safe} setError={setError}/>
+            <TransactionBuilder contract={contract} openNewTransaction={openNewTransaction} safe={safe} />
         ) :
         <div className="box">
             <p>First, insert the ABI of the contract and the address</p>
