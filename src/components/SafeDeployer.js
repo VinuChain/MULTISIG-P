@@ -51,7 +51,8 @@ export default function SafeDeployer ({safeFactory, setSafe, setError, notify, t
             const address = await safeFactory.predictSafeAddress(safeAccountConfig)
             if (!await safeFactory.getEthAdapter().isContractDeployed(address)) return
             notify(new RequestError('There is already a multisig that was deployed with ' + description + ': ' + address +
-                '. You can connect to it. For another one with the same owners and threshold, enter the owners in a different order.'))
+                '. You can connect to it.' + (safeAccountConfig.owners.length > 1 ?
+                ' For another one with the same owners and threshold, enter the owners in a different order.' : '')))
         } catch (e) {
             console.log(e) // for example an invalid owner, which the first error has named
         }

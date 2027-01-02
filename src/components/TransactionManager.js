@@ -74,6 +74,7 @@ export default function TransactionManager ({ safe, setError, notify, provider, 
     async function handleFileTransactionChange(e) {
         const file = e.target.files[0]
         if (!file) return
+        e.target.value = '' // otherwise, choosing a corrected file with the same name does nothing
         await openNewTransaction(async () => {
             if (file.size > MAX_TRANSACTION_SIZE) throw new Error('This file is too large for a transaction file.')
             return JSON.parse(await file.text())

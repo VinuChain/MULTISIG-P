@@ -11,6 +11,8 @@ export default function ContractManager ({ provider, safe, setError, openNewTran
     async function handleFileChange(e) {
         try {
             const file = e.target.files[0]
+            if (!file) return
+            e.target.value = '' // otherwise, choosing a corrected file with the same name does nothing
             const text = await file.text()
             setAbiText(text)
             setError(null)
