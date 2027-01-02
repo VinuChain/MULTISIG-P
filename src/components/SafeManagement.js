@@ -158,10 +158,10 @@ export default function SafeManagement() {
     return (
         <div className="box">
             {shownError &&
-                <article className="message is-danger">
+                <article key={error ? 'request' : 'load'} className="message is-danger">
                 <div className="message-header">
                   <p>Error</p>
-                  <button className="delete" aria-label="delete" onClick={() => error ? setError(null) : setLoadError(null)}></button>
+                  <button className="delete" aria-label="delete" onClick={e => { if (e.detail < 2) error ? setError(null) : setLoadError(null) }}></button>
                 </div>
                 <div className="message-body" style={{overflowWrap: 'anywhere'}}>
                 {getReason(shownError)}
@@ -188,7 +188,7 @@ export default function SafeManagement() {
                 <ul>{sent.map(({ id, text, hash }) => <li key={id}>{text}. Transaction: {hash}</li>)}</ul>
             </div>}
             {[failures, successes].map((results, i) => results.length > 0 && <div key={i} className={'notification ' + (i == 0 ? 'is-danger' : 'is-success')} style={{overflowWrap: 'anywhere'}}>
-                <button className="delete" aria-label="delete" onClick={() => update({ notices: notices.filter(result => !results.includes(result)) })}></button>
+                <button className="delete" aria-label="delete" onClick={e => { if (e.detail < 2) update({ notices: shared.notices.filter(result => !results.includes(result)) }) }}></button>
                 {results.map((result, j) => <p key={j}>{result.message ?? result}</p>)}
             </div>)}
             {safe ? <>
