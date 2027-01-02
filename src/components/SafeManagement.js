@@ -56,7 +56,11 @@ const setError = error => update({ error })
 
 // Every result is kept until the next request starts, because an older request can end while another is pending
 // `result` is a text, or a RequestError
-const notify = result => update({ notices: result ? [...shared.notices, result] : [] })
+// With `after`: only while that earlier result is still shown
+function notify(result, after) {
+    if (after && !shared.notices.includes(after)) return
+    update({ notices: result ? [...shared.notices, result] : [] })
+}
 
 export default function SafeManagement() {
     const { status, connect, account, chainId, ethereum } = useMetaMask()
