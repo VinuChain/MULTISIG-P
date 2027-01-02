@@ -37,14 +37,15 @@ export default function SafeConnector ({ ethAdapter, setSafe, setError}) {
             <button className="button" onClick={() => connect(null)}>Connect</button>
 
             {isHistoryDamaged && <p className="notification is-warning">Some or all earlier multisigs could not be read, and are not shown here.</p>}
+            {/* The second click of a double click on Remove could remove the next one, and with the index as the key, a held Enter key too */}
             {multisigHistory.length > 0 && <>
                 <p>Or select from history:</p>
                 <div>
-                    {multisigHistory.map((address, index) => {
-                        return <span key={index}>
+                    {multisigHistory.map(address => {
+                        return <span key={address}>
                             <p style={{verticalAlign: 'center'}}>{address.toString()}</p>
                             <button className="button is-success" onClick={() => connect(address)}>Connect</button>
-                            <button className="button is-warning" onClick={() => removeFromMultisigHistory(address)}>Remove</button> </span>
+                            <button className="button is-warning" onClick={e => { if (e.detail < 2) removeFromMultisigHistory(address) }}>Remove</button> </span>
                     })}
                 </div>
             </>

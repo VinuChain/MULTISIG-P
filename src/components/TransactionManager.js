@@ -9,6 +9,16 @@ import { MAX_TRANSACTION_SIZE, isSameAddress, parseTransaction } from "@/common/
 
 import config from "@/config"
 
+// Saved transactions have no id. With the index as the key, the next one would get the same Remove button, and a
+// held Enter key or the second click of a double click could remove it too.
+const keys = new WeakMap()
+let lastKey = 0
+
+function getKey(transaction) {
+    if (!keys.has(transaction)) keys.set(transaction, ++lastKey)
+    return keys.get(transaction)
+}
+
 export default function TransactionManager ({ safe, setError, notify, provider, tracker, pending }) {
     const [transaction, setTransaction] = useState(null)
     const lastStep = useRef(0)
@@ -138,12 +148,12 @@ export default function TransactionManager ({ safe, setError, notify, provider, 
             {relevantCachedTransactions.length > 0 && !transaction && <>
                 <p>Or use a cached transaction:</p>
                 <div>
-                    {relevantCachedTransactions.map(({ cached, transaction, problem }, index) => {
-                        return <span key={index}>
+                    {relevantCachedTransactions.map(({ cached, transaction, problem }) => {
+                        return <span key={getKey(cached)}>
                             <p style={{verticalAlign: 'center'}}><bdi dir="ltr">{cached.name && typeof cached.name == 'string' ? quoteText(cached.name) : 'N/A'}</bdi></p>
                             {problem && <p>{problem} Build it again to use it.</p>}
                             {transaction && <button className="button is-success" onClick={() => openTransaction(transaction)}>Use</button>}
-                            <button className="button is-warning" onClick={() => removeFromTransactionHistory(cached)}>Remove</button>
+                            <button className="button is-warning" onClick={e => { if (e.detail < 2) removeFromTransactionHistory(cached) }}>Remove</button>
                         </span>
                     })}
                 </div>

@@ -43,7 +43,7 @@ function useMultisigHistory() {
 
     return {
         isHistoryDamaged: converter.isDamaged || readList(multisigHistory, isAddress).isDamaged,
-        multisigHistory: toAddresses(multisigHistory),
+        multisigHistory: [...new Set(toAddresses(multisigHistory))],
         addToMultisigHistory,
         removeFromMultisigHistory
     }
