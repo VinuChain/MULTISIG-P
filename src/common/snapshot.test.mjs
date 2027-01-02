@@ -444,8 +444,26 @@ test('a request that was sent and then stopped is not called a failure', async (
         if (isRepriced) {
             assert.equal(await first, 'unconfirmed')
             assert.deepEqual([states.at(-1).hash, states.at(-1).key], ['0xsecond', 'deploy'])
-        } else await assert.rejects(first, /was sent, but you stopped waiting for it. Transaction: 0xfirst/)
+        } else await assert.rejects(first, /Sent, but you stopped waiting for it. Transaction: 0xfirst. Request: deploy/)
     }
+})
+
+test('a deployment that is repriced while another request is pending keeps its receipt', async () => {
+    const tracker = createTracker()
+    const answer = deferred(), other = deferred()
+    const receipt = { status: 1, transactionHash: '0xsecond' }
+    const first = tracker.submit({ text: 'deploy' }, async () => {
+        await tracker.ask('eth_sendTransaction', async () => '0xfirst')
+        await answer.promise
+        throw Object.assign(new Error('replaced'), { code: 'TRANSACTION_REPLACED', cancelled: false, receipt })
+    })
+    await settle()
+    tracker.stop()
+    const second = tracker.submit({ text: 'B' }, () => other.promise)
+    answer.resolve()
+    await assert.rejects(first, { message: 'Mined with a higher fee. Transaction: 0xsecond. Request: deploy', receipt })
+    other.resolve()
+    assert.equal(await second, true)
 })
 
 test('a request that is stopped and then confirmed is shown until it is mined', async () => {

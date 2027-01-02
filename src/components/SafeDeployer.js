@@ -1,3 +1,4 @@
+import { getDeployedAddress } from '@/common/snapshot.mjs'
 import { useMultisigHistory } from "@/common/state"
 import { useEffect, useRef, useState } from "react"
 
@@ -36,17 +37,17 @@ export default function SafeDeployer ({safeFactory, setSafe, setError, tracker, 
             setNewSafe({ safe: safeSdk, address, description })
             addToMultisigHistory(address)
         } catch (e) {
-            setError(isMounted.current ? e : new Error('Deploy a multisig: ' + (e?.message ?? e)))
+            // The wallet sent it again with a higher fee, while another request was pending
+            const address = e?.receipt?.status === 1 ? getDeployedAddress(e.receipt) : null
+            if (address) {
+                addToMultisigHistory(address)
+                setError(new Error('Your new multisig is ' + address + '. You can connect to it from the history. ' + e.message))
+            } else setError(isMounted.current ? e : new Error('Deploy a multisig: ' + (e?.message ?? e)))
         }
     }
 
-    useEffect(() => {
-        if (threshold > numOwners) {
-            setThreshold(numOwners)
-        } else if (threshold == 0) {
-            setThreshold(1)
-        }
-    })
+    const isThresholdValid = Number.isInteger(safeAccountConfig.threshold) && safeAccountConfig.threshold >= 1 &&
+        safeAccountConfig.threshold <= safeAccountConfig.owners.length
 
     return (
         <div className="box">
@@ -58,6 +59,7 @@ export default function SafeDeployer ({safeFactory, setSafe, setError, tracker, 
 
             <label htmlFor="threshold">Threshold</label>
             <input className="input" type="number" min={1} id="threshold" disabled={Boolean(pending)} value={threshold} onChange={e => setThreshold(e.target.value)} />
+            {!isThresholdValid && <p>The threshold must be a whole number from 1 to the number of owners.</p>}
 
             {
                 [...Array(numOwners || 1).keys()].map(i => (
@@ -72,7 +74,7 @@ export default function SafeDeployer ({safeFactory, setSafe, setError, tracker, 
                 ))
             }
 
-            {newSafe?.description !== description && <button className="button" disabled={Boolean(pending)} onClick={deploy}>Deploy</button>}
+            {newSafe?.description !== description && <button className="button" disabled={Boolean(pending) || !isThresholdValid} onClick={deploy}>Deploy</button>}
             { newSafe && (<>
                 {/* The fields can be different by now */}
                 <p style={{overflowWrap: 'anywhere'}}>Multisig {newSafe.address} deployed, with {newSafe.description}.</p>

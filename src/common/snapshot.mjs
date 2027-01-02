@@ -222,7 +222,9 @@ export function createTracker(onChange = () => {}) {
                 // `send` was waiting for the first transaction, so its result is missing. The new one has it.
                 if (isRepriced(e)) {
                     const hash = e.receipt.transactionHash
-                    if (pending && pending.id !== id) throw new Error('It was mined with a higher fee. Transaction: ' + hash)
+                    if (pending && pending.id !== id) {
+                        throw Object.assign(new Error('Mined with a higher fee. Transaction: ' + hash + '. Request: ' + text), { receipt: e.receipt })
+                    }
                     change({ id, text, key, hash, isRestored: true })
                     return 'unconfirmed'
                 }
@@ -231,7 +233,7 @@ export function createTracker(onChange = () => {}) {
                     finish(id)
                     throw e
                 }
-                if (pending?.id !== id) throw new Error('It was sent, but you stopped waiting for it. Transaction: ' + submission.hash)
+                if (pending?.id !== id) throw new Error('Sent, but you stopped waiting for it. Transaction: ' + submission.hash + '. Request: ' + text)
                 change({ ...pending, isRestored: true })
                 return 'unconfirmed'
             } finally {
