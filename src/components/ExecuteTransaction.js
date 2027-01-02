@@ -57,7 +57,7 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
             if (wasSent === true && !isMounted.current) notify('Your request was mined: ' + fullText)
         } catch (e) {
             console.log(e)
-            setError(isMounted.current ? e : RequestError.from(e, fullText))
+            notify(RequestError.from(e, fullText))
         }
         // No other action until the new state is known
         setSnapshot(null)

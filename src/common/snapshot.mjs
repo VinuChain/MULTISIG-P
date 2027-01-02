@@ -113,7 +113,7 @@ export function getReason(e) {
     return text.length <= 300 ? text : text.substring(0, 300) + '...'
 }
 
-// An error that names its request. It is shown in full, because only the reason can be too long.
+// An error that names its request. Its text is shown in full, because only the reason can be too long.
 export class RequestError extends Error {
     static from(e, text) {
         return e instanceof RequestError ? e : new RequestError(text + ': ' + getReason(e))
@@ -239,10 +239,12 @@ export function createTracker(onChange = () => {}) {
                 // `send` was waiting for the first transaction, so its result is missing. The new one has it.
                 if (isRepriced(e)) {
                     const hash = e.receipt.transactionHash
+                    const repriced = { id, text, key, hash, isRestored: true }
                     if (pending && pending.id !== id) {
-                        throw Object.assign(new RequestError('Mined with a higher fee. Transaction: ' + hash + '. Request: ' + text), { receipt: e.receipt })
-                    }
-                    change({ id, text, key, hash, isRestored: true })
+                        isFollowed = true
+                        stopped = [...stopped.filter(other => other.id !== id), repriced]
+                        change(pending)
+                    } else change(repriced)
                     return 'unconfirmed'
                 }
                 // Without a receipt, a transaction that was sent can still be mined, for example if the node did not answer

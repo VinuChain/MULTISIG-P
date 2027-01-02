@@ -1,4 +1,4 @@
-import { RequestError, getDeployedAddress } from '@/common/snapshot.mjs'
+import { RequestError } from '@/common/snapshot.mjs'
 import { useMultisigHistory } from "@/common/state"
 import { useEffect, useRef, useState } from "react"
 
@@ -39,12 +39,7 @@ export default function SafeDeployer ({safeFactory, setSafe, setError, notify, t
             addToMultisigHistory(address)
             if (!isMounted.current) notify('Your new multisig is ' + address + ', with ' + description + '. You can connect to it from the history.')
         } catch (e) {
-            // The wallet sent it again with a higher fee, while another request was pending
-            const address = e?.receipt?.status === 1 ? getDeployedAddress(e.receipt) : null
-            if (address) {
-                addToMultisigHistory(address)
-                setError(new RequestError('Your new multisig is ' + address + '. You can connect to it from the history. ' + e.message))
-            } else setError(isMounted.current ? e : RequestError.from(e, 'Deploy a multisig with ' + description))
+            notify(RequestError.from(e, 'Deploy a multisig with ' + description))
         }
     }
 

@@ -55,7 +55,8 @@ const tracker = createTracker((pending, stopped) => {
 const setError = error => update({ error })
 
 // Every result is kept until the next request starts, because an older request can end while another is pending
-const notify = text => update({ notices: text ? [...shared.notices, text] : [] })
+// `result` is a text, or a RequestError
+const notify = result => update({ notices: result ? [...shared.notices, result] : [] })
 
 export default function SafeManagement() {
     const { status, connect, account, chainId, ethereum } = useMetaMask()
@@ -81,6 +82,8 @@ export default function SafeManagement() {
 
     const unsent = stopped.filter(({ hash }) => !hash)
     const sent = stopped.filter(({ hash }) => hash)
+    const failures = notices.filter(result => result instanceof RequestError)
+    const successes = notices.filter(result => !failures.includes(result))
 
     // Nothing else waits for a request from before a reload, or one that the node could not confirm
     const restoredHash = pending?.isRestored ? pending.hash : null
@@ -98,7 +101,7 @@ export default function SafeManagement() {
                 isActive = false
                 tracker.finish(restoredId)
                 if (receipt.status === 0) {
-                    setError(new RequestError('Your last request failed. Transaction: ' + restoredHash + '. Request: ' + restoredText))
+                    notify(new RequestError('Your last request failed. Transaction: ' + restoredHash + '. Request: ' + restoredText))
                     return
                 }
                 const address = restoredKey === DEPLOY_KEY ? getDeployedAddress(receipt) : null
@@ -161,7 +164,7 @@ export default function SafeManagement() {
                   <button className="delete" aria-label="delete" onClick={() => error ? setError(null) : setLoadError(null)}></button>
                 </div>
                 <div className="message-body" style={{overflowWrap: 'anywhere'}}>
-                {shownError instanceof RequestError ? shownError.message : getReason(shownError)}
+                {getReason(shownError)}
                 </div>
               </article>
             }
@@ -177,17 +180,17 @@ export default function SafeManagement() {
             {unsent.length > 0 && <div className="notification is-warning" style={{overflowWrap: 'anywhere'}}>
                 <p>Your wallet may still show requests that you stopped waiting for. Reject them there, and check what you confirm:</p>
                 <ul>{unsent.map(({ id, text, isRestored }) => <li key={id}>
-                    {text} {isRestored && <button className="button is-small" onClick={() => tracker.forget(id)}>My wallet no longer shows it</button>}
+                    {text} {isRestored && <button className="button is-small" onClick={e => { if (e.detail < 2) tracker.forget(id) }}>My wallet no longer shows it</button>}
                 </li>)}</ul>
             </div>}
             {sent.length > 0 && <div className="notification is-info" style={{overflowWrap: 'anywhere'}}>
                 <p>You confirmed these in your wallet after you stopped waiting for them, so they were sent. This page follows them when your last request is finished:</p>
                 <ul>{sent.map(({ id, text, hash }) => <li key={id}>{text}. Transaction: {hash}</li>)}</ul>
             </div>}
-            {notices.length > 0 && <div className="notification is-success" style={{overflowWrap: 'anywhere'}}>
-                <button className="delete" aria-label="delete" onClick={() => notify(null)}></button>
-                {notices.map((text, i) => <p key={i}>{text}</p>)}
-            </div>}
+            {[failures, successes].map((results, i) => results.length > 0 && <div key={i} className={'notification ' + (i == 0 ? 'is-danger' : 'is-success')} style={{overflowWrap: 'anywhere'}}>
+                <button className="delete" aria-label="delete" onClick={() => update({ notices: notices.filter(result => !results.includes(result)) })}></button>
+                {results.map((result, j) => <p key={j}>{result.message ?? result}</p>)}
+            </div>)}
             {safe ? <>
                 <SafeInfo safe={safe} />
                 <TransactionManager notify={notify} safe={safe} provider={provider} setError={setError} tracker={tracker} pending={pending} />

@@ -448,11 +448,12 @@ test('a request that was sent and then stopped is not called a failure', async (
     }
 })
 
-test('a deployment that is repriced while another request is pending keeps its receipt', async () => {
-    const tracker = createTracker()
+test('a deployment that is repriced while another request is pending is followed next', async () => {
+    let state
+    const tracker = createTracker((pending, stopped) => { state = { pending, stopped } })
     const answer = deferred(), other = deferred()
     const receipt = { status: 1, transactionHash: '0xsecond' }
-    const first = tracker.submit({ text: 'deploy' }, async () => {
+    const first = tracker.submit({ text: 'deploy', key: 'deploy' }, async () => {
         await tracker.ask('eth_sendTransaction', async () => '0xfirst')
         await answer.promise
         throw Object.assign(new Error('replaced'), { code: 'TRANSACTION_REPLACED', cancelled: false, receipt })
@@ -461,9 +462,11 @@ test('a deployment that is repriced while another request is pending keeps its r
     tracker.stop()
     const second = tracker.submit({ text: 'B' }, () => other.promise)
     answer.resolve()
-    await assert.rejects(first, { message: 'Mined with a higher fee. Transaction: 0xsecond. Request: deploy', receipt })
+    assert.equal(await first, 'unconfirmed')
+    assert.deepEqual([state.pending.text, state.stopped.map(({ hash }) => hash)], ['B', ['0xsecond']])
     other.resolve()
     assert.equal(await second, true)
+    assert.deepEqual([state.pending.key, state.pending.hash, state.pending.isRestored, state.stopped], ['deploy', '0xsecond', true, []])
 })
 
 test('a request that is stopped and then confirmed is shown until it is mined', async () => {

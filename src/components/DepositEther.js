@@ -28,7 +28,7 @@ export default function DepositEther ({ safe, provider, tracker, pending, notify
             if (wasSent === true) notify('Your request was mined: ' + text)
         } catch (e) {
             // The user may be looking at something else by now
-            setError(RequestError.from(e, 'Deposit ' + value + ' VC'))
+            notify(RequestError.from(e, 'Deposit ' + value + ' VC'))
         }
     }
 
