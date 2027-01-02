@@ -37,15 +37,25 @@ function loadRequests() {
 }
 
 // Outside the component, which starts again when the network or the connection changes. A second tracker would
-// allow a second submission.
-let onTrackerChange = () => {}
-let trackerState = { pending: null, stopped: [] }
+// allow a second submission, and the result of a request must still be shown if the screen has started again.
+let onChange = () => {}
+let shared = { pending: null, stopped: [], notices: [], error: null }
 let isLoaded = false
+
+function update(changes) {
+    shared = { ...shared, ...changes }
+    onChange(shared)
+}
+
 const tracker = createTracker((pending, stopped) => {
-    trackerState = { pending, stopped }
-    saveRequests(trackerState)
-    onTrackerChange(trackerState)
+    saveRequests({ pending, stopped })
+    update({ pending, stopped })
 })
+
+const setError = error => update({ error })
+
+// Every result is kept until the next request starts, because an older request can end while another is pending
+const notify = text => update({ notices: text ? [...shared.notices, text] : [] })
 
 export default function SafeManagement() {
     const { status, connect, account, chainId, ethereum } = useMetaMask()
@@ -53,26 +63,20 @@ export default function SafeManagement() {
     const [provider, setProvider] = useState(null)
     const [safe, setSafe] = useState(null)
     const [ethAdapter, setEthAdapter] = useState(null)
-    const [error, setError] = useState(null)
+    const [loadError, setLoadError] = useState(null)
     const [showChoice, setShowChoice] = useState('connect')
-    const [notices, setNotices] = useState([])
-    const [{ pending, stopped }, setRequests] = useState(trackerState)
+    const [{ pending, stopped, notices, error }, setShared] = useState(shared)
     const { addToMultisigHistory } = useMultisigHistory()
     const addToHistory = useRef(null)
-
-    // Every result is kept until the next request starts, because an older request can end while another is pending
-    function notify(text) {
-        setNotices(current => text ? [...current, text] : [])
-    }
 
     addToHistory.current = addToMultisigHistory
 
     useEffect(() => {
-        onTrackerChange = setRequests
-        setRequests(trackerState)
+        onChange = setShared
+        setShared(shared)
         if (!isLoaded) tracker.restore(loadRequests())
         isLoaded = true
-        return () => { onTrackerChange = () => {} }
+        return () => { onChange = () => {} }
     }, [])
 
     const unsent = stopped.filter(({ hash }) => !hash)
@@ -133,7 +137,7 @@ export default function SafeManagement() {
                 console.log(newSafeFactory)
             }
         } catch (e) {
-            setError(e)
+            setLoadError(e)
         }
     }
 
@@ -153,14 +157,14 @@ export default function SafeManagement() {
 
     return (
         <div className="box">
-            {error &&
+            {(error || loadError) &&
                 <article className="message is-danger">
                 <div className="message-header">
                   <p>Error</p>
-                  <button className="delete" aria-label="delete" onClick={() => setError(null)}></button>
+                  <button className="delete" aria-label="delete" onClick={() => { setError(null); setLoadError(null) }}></button>
                 </div>
                 <div className="message-body">
-                {formatError(error)}
+                {formatError(error ?? loadError)}
                 </div>
               </article>
             }
