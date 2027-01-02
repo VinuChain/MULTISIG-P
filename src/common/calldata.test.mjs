@@ -334,3 +334,18 @@ test('lists of tuples and of fixed lists can be signed', () => {
     }
     assert.equal(describeCall(build('f()', [])).status, 'verified')
 })
+
+test('a deeply nested type is refused, and never throws', () => {
+    const nest = depth => 'f(' + '('.repeat(depth) + 'uint256' + ')'.repeat(depth) + ')'
+    const check = functionName => describeCall({ data: '0x12345678', functionName, inputInfo: [] }).status
+    // Parsing used to succeed just below the limit of the stack, and then reading the type failed
+    for (let depth = 300; depth <= 3000; depth += 100) {
+        for (let i = 0; i < 3; i++) assert.equal(check(nest(depth)), 'unknown')
+    }
+    assert.equal(check(nest(21)), 'unknown')
+    assert.equal(check('f(uint256' + '[]'.repeat(21) + ')'), 'unknown')
+    const honest = new ethers.utils.Interface(['function ' + nest(20)])
+    const value = (depth, item) => depth == 0 ? item : [value(depth - 1, item)]
+    const data = honest.encodeFunctionData('f', [value(20, 7)])
+    assert.equal(describeCall({ data, functionName: nest(20), inputInfo: [{ value: value(20, '7') }] }).status, 'verified')
+})

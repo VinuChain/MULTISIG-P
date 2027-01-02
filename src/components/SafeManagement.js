@@ -55,10 +55,16 @@ export default function SafeManagement() {
     const [ethAdapter, setEthAdapter] = useState(null)
     const [error, setError] = useState(null)
     const [showChoice, setShowChoice] = useState('connect')
-    const [notice, setNotice] = useState(null)
+    const [notices, setNotices] = useState([])
     const [{ pending, stopped }, setRequests] = useState(trackerState)
     const { addToMultisigHistory } = useMultisigHistory()
     const addToHistory = useRef(null)
+
+    // Every result is kept until the next request starts, because an older request can end while another is pending
+    function notify(text) {
+        setNotices(current => text ? [...current, text] : [])
+    }
+
     addToHistory.current = addToMultisigHistory
 
     useEffect(() => {
@@ -78,10 +84,6 @@ export default function SafeManagement() {
     const restoredText = pending?.text
     const restoredKey = pending?.key
     useEffect(() => {
-        if (restoredId) setNotice(null)
-    }, [restoredId])
-
-    useEffect(() => {
         if (!provider || !restoredHash) return
         let isActive = true
         const timer = setInterval(async () => {
@@ -97,7 +99,7 @@ export default function SafeManagement() {
                 }
                 const address = restoredKey === DEPLOY_KEY ? getDeployedAddress(receipt) : null
                 if (address) addToHistory.current(address)
-                setNotice('Your last request was mined: ' + restoredText + '. Transaction: ' + restoredHash +
+                notify('Your last request was mined: ' + restoredText + '. Transaction: ' + restoredHash +
                     (address ? '. Your new multisig is ' + address + '. You can connect to it from the history.' : ''))
             } catch (e) {
                 console.log(e)
@@ -179,13 +181,13 @@ export default function SafeManagement() {
                 <p>You confirmed these in your wallet after you stopped waiting for them, so they were sent. This page follows them when your last request is finished:</p>
                 <ul>{sent.map(({ id, text, hash }) => <li key={id}>{text}. Transaction: {hash}</li>)}</ul>
             </div>}
-            {notice && <div className="notification is-success" style={{overflowWrap: 'anywhere'}}>
-                <button className="delete" aria-label="delete" onClick={() => setNotice(null)}></button>
-                <p>{notice}</p>
+            {notices.length > 0 && <div className="notification is-success" style={{overflowWrap: 'anywhere'}}>
+                <button className="delete" aria-label="delete" onClick={() => notify(null)}></button>
+                {notices.map((text, i) => <p key={i}>{text}</p>)}
             </div>}
             {safe ? <>
                 <SafeInfo safe={safe} />
-                <TransactionManager safe={safe} provider={provider} setError={setError} tracker={tracker} pending={pending} />
+                <TransactionManager notify={notify} safe={safe} provider={provider} setError={setError} tracker={tracker} pending={pending} />
                 <button className="button is-danger is-light" onClick={() => setSafe(null)}>Disconnect from multisig</button>
             </> : (
                 <div>
@@ -197,7 +199,7 @@ export default function SafeManagement() {
                     {!safeFactory && <p>No SafeFactory deployed</p>}
                     {
                         safeFactory && showChoice == 'deploy' && <div>
-                            <SafeDeployer safeFactory={safeFactory} setSafe={connectSafe} setError={setError} tracker={tracker} pending={pending} />
+                            <SafeDeployer notify={notify} safeFactory={safeFactory} setSafe={connectSafe} setError={setError} tracker={tracker} pending={pending} />
                         </div>
                     }
                     { ethAdapter && showChoice == 'connect' &&

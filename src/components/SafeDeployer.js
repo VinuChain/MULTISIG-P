@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react"
 export const DEPLOY_KEY = 'deploy'
 const MAX_OWNERS = 50
 
-export default function SafeDeployer ({safeFactory, setSafe, setError, tracker, pending}) {
+export default function SafeDeployer ({safeFactory, setSafe, setError, notify, tracker, pending}) {
     const [owners, setOwners] = useState([])
     const [numOwners, setNumOwners] = useState(1)
     const [threshold, setThreshold] = useState(1)
@@ -27,6 +27,7 @@ export default function SafeDeployer ({safeFactory, setSafe, setError, tracker, 
 
     async function deploy() {
         setError(null)
+        notify(null)
         try {
             let safeSdk
             const wasSent = await tracker.submit({ text: 'Deploy a multisig with ' + description, key: DEPLOY_KEY, isWanted: () => isMounted.current }, async () => {
@@ -36,6 +37,7 @@ export default function SafeDeployer ({safeFactory, setSafe, setError, tracker, 
             const address = await safeSdk.getAddress()
             setNewSafe({ safe: safeSdk, address, description })
             addToMultisigHistory(address)
+            if (!isMounted.current) notify('Your new multisig is ' + address + ', with ' + description + '. You can connect to it from the history.')
         } catch (e) {
             // The wallet sent it again with a higher fee, while another request was pending
             const address = e?.receipt?.status === 1 ? getDeployedAddress(e.receipt) : null

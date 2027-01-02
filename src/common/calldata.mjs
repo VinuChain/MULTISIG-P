@@ -244,6 +244,17 @@ function countWords(value) {
 
 // Far more than any real function has, and longer ones take seconds to read
 const MAX_FUNCTION_LENGTH = 20000
+const MAX_TYPE_DEPTH = 20
+
+// Far deeper than any real function too, and very deep ones overflow the stack
+function isTooDeep(functionName) {
+    let depth = -1 // the list of arguments itself
+    for (const char of functionName) {
+        if (char == '(' && ++depth > MAX_TYPE_DEPTH) return true
+        if (char == ')') depth--
+    }
+    return new RegExp('(\\[\\d*\\]){' + (MAX_TYPE_DEPTH + 1) + '}').test(functionName)
+}
 
 // A transaction file describes its call twice: `functionName` and `inputInfo` are text, `data` is
 // what the multisig approves. Only `data` can be trusted, so everything returned here is decoded
@@ -259,14 +270,16 @@ export function describeCall({ data, functionName, inputInfo }) {
     if (!ethers.utils.isHexString(data)) return mismatch
 
     // The form that the builder writes. Anything else can take long to read, or hide text behind the function.
-    if (typeof functionName != 'string' || functionName.length > MAX_FUNCTION_LENGTH || !/^[\w$]+\([^\s]*\)$/.test(functionName)) return unknown
+    if (typeof functionName != 'string' || functionName.length > MAX_FUNCTION_LENGTH || !/^[\w$]+\([^\s]*\)$/.test(functionName) || isTooDeep(functionName)) return unknown
 
     let contractInterface, fragment
     try {
         contractInterface = new ethers.utils.Interface(['function ' + functionName])
         fragment = Object.values(contractInterface.functions)[0]
-    } catch {}
-    if (fragment?.format() !== functionName || !fragment.inputs.every(isRealType)) return unknown
+        if (fragment.format() !== functionName || !fragment.inputs.every(isRealType)) return unknown
+    } catch {
+        return unknown
+    }
 
     try {
         const calldata = data.toLowerCase()

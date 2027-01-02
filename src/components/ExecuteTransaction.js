@@ -12,7 +12,7 @@ function formatTransactionFilename(transaction) {
 }
 
 // `tracker` and `pending` belong to SafeManagement, so that leaving this screen does not allow a second submission.
-export default function ExecuteTransaction({ safe, provider, transaction: transactionInfo, setError, tracker, pending }) {
+export default function ExecuteTransaction({ safe, provider, transaction: transactionInfo, setError, notify, tracker, pending }) {
     const [snapshot, setSnapshot] = useState(null)
     const [refreshes, setRefreshes] = useState(0)
     const [pollError, setPollError] = useState(null)
@@ -46,6 +46,7 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
     async function run(text, send) {
         const fullText = text + ' nonce ' + transactionInfo.nonce + ' to ' + transactionInfo.to + ' from multisig ' + transactionInfo.safeAddress
         setError(null)
+        notify(null)
         try {
             const wasSent = await tracker.submit({ text: fullText, key: hash, isWanted: () => isMounted.current }, async assertWanted => {
                 const current = await checkSnapshot({ snapshot, call, action })
@@ -53,6 +54,7 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
                 return send(current, assertWanted)
             })
             if (!wasSent) return // another one is running
+            if (wasSent === true && !isMounted.current) notify('Your request was mined: ' + fullText)
         } catch (e) {
             console.log(e)
             setError(isMounted.current ? e : new Error(fullText + ': ' + e.message))

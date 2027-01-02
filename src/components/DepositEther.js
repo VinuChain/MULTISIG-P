@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 
 const ethers = require('ethers')
 
-export default function DepositEther ({ safe, provider, tracker, pending, setSuccess, setError }) {
+export default function DepositEther ({ safe, provider, tracker, pending, notify, setError }) {
     const [value, setValue] = useState('0')
     const isMounted = useRef(false)
 
@@ -12,18 +12,19 @@ export default function DepositEther ({ safe, provider, tracker, pending, setSuc
     }, [])
 
     async function deposit () {
-        setSuccess(false)
         setError(null)
+        notify(null)
         try {
             const signer = provider.getSigner()
             const safeAddress = await safe.getAddress()
-            const wasSent = await tracker.submit({ text: 'Deposit ' + value + ' VC to multisig ' + safeAddress, isWanted: () => isMounted.current }, async () => ({
+            const text = 'Deposit ' + value + ' VC to multisig ' + safeAddress
+            const wasSent = await tracker.submit({ text, isWanted: () => isMounted.current }, async () => ({
                 transactionResponse: await signer.sendTransaction({
                     to: safeAddress,
                     value: ethers.utils.parseEther(value)
                 })
             }))
-            if (wasSent === true) setSuccess(true)
+            if (wasSent === true) notify('Your request was mined: ' + text)
         } catch (e) {
             // The user may be looking at something else by now
             setError(new Error('Deposit: ' + e.message))

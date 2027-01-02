@@ -9,12 +9,11 @@ import { MAX_TRANSACTION_SIZE, isSameAddress, parseTransaction } from "@/common/
 
 import config from "@/config"
 
-export default function TransactionManager ({ safe, setError, provider, tracker, pending }) {
+export default function TransactionManager ({ safe, setError, notify, provider, tracker, pending }) {
     const [transaction, setTransaction] = useState(null)
     const lastStep = useRef(0)
     const [showChoice, setShowChoice] = useState('none')
     const [callChoice, setCallChoice] = useState('none')
-    const [success, setSuccess] = useState(false)
     const [showExplainer, setShowExplainer] = useState(false)
     const { transactionHistory, isHistoryDamaged, addToTransactionHistory, removeFromTransactionHistory } = useTransactionHistory()
 
@@ -33,7 +32,6 @@ export default function TransactionManager ({ safe, setError, provider, tracker,
     function openTransaction(transaction) {
         lastStep.current++
         setTransaction(transaction)
-        setSuccess(false)
         setError(null)
     }
 
@@ -86,7 +84,7 @@ export default function TransactionManager ({ safe, setError, provider, tracker,
     return (
         <div>
             { transaction ? <div>
-                    <ExecuteTransaction provider={provider} safe={safe} transaction={transaction} setError={setError} tracker={tracker} pending={pending} />
+                    <ExecuteTransaction notify={notify} provider={provider} safe={safe} transaction={transaction} setError={setError} tracker={tracker} pending={pending} />
                     <button className="button" onClick={closeTransaction}>Back to Transaction Selection</button>
                 </div> : <div>
                     <p>You are currently connected to the multisig. To execute a transaction, you can either build a new transaction or load an existing transaction from a file.</p>
@@ -132,7 +130,7 @@ export default function TransactionManager ({ safe, setError, provider, tracker,
                         </span>
                     </label>
                 </div>}
-                    {showChoice == 'deposit' && <DepositEther provider={provider} safe={safe} tracker={tracker} pending={pending} setSuccess={setSuccess} setError={setError} />}
+                    {showChoice == 'deposit' && <DepositEther provider={provider} safe={safe} tracker={tracker} pending={pending} notify={notify} setError={setError} />}
 
                 </div>
             }
@@ -150,17 +148,6 @@ export default function TransactionManager ({ safe, setError, provider, tracker,
                     })}
                 </div>
             </>
-            }
-            {success && showChoice == 'deposit' && !transaction &&
-                <article className="message is-success">
-                <div className="message-header">
-                    <p>Info</p>
-                    <button className="delete" aria-label="delete" onClick={() => setSuccess(false)}></button>
-                </div>
-                <div className="message-body">
-                    Your deposit to the multisig was successful.
-                </div>
-                </article>
             }
         </div>
     )
