@@ -107,6 +107,19 @@ export function getDeployedAddress(receipt) {
     return ethers.utils.getAddress(ethers.utils.hexDataSlice(log.topics[1] ?? log.data, 12, 32))
 }
 
+// The error of a wallet or node can be very long
+export function getReason(e) {
+    const text = String(e?.message ?? e)
+    return text.length <= 300 ? text : text.substring(0, 300) + '...'
+}
+
+// An error that names its request. It is shown in full, because only the reason can be too long.
+export class RequestError extends Error {
+    static from(e, text) {
+        return e instanceof RequestError ? e : new RequestError(text + ': ' + getReason(e))
+    }
+}
+
 // True if the wallet sent the same call again with a higher fee, and it was mined
 const isRepriced = e => e?.code == 'TRANSACTION_REPLACED' && e.cancelled === false && e.receipt?.status === 1
 
@@ -227,7 +240,7 @@ export function createTracker(onChange = () => {}) {
                 if (isRepriced(e)) {
                     const hash = e.receipt.transactionHash
                     if (pending && pending.id !== id) {
-                        throw Object.assign(new Error('Mined with a higher fee. Transaction: ' + hash + '. Request: ' + text), { receipt: e.receipt })
+                        throw Object.assign(new RequestError('Mined with a higher fee. Transaction: ' + hash + '. Request: ' + text), { receipt: e.receipt })
                     }
                     change({ id, text, key, hash, isRestored: true })
                     return 'unconfirmed'
@@ -237,8 +250,8 @@ export function createTracker(onChange = () => {}) {
                     const isOther = pending && pending.id !== id
                     finish(id)
                     if (isOther) {
-                        throw new Error('Not completed: an earlier request that you stopped waiting for. ' +
-                            (submission.hash ? 'Transaction: ' + submission.hash + '. ' : '') + 'Request: ' + text + '. ' + (e?.message ?? e))
+                        throw new RequestError('Not completed: an earlier request that you stopped waiting for. ' +
+                            (submission.hash ? 'Transaction: ' + submission.hash + '. ' : '') + 'Request: ' + text + '. ' + getReason(e))
                     }
                     throw e
                 }
@@ -249,7 +262,7 @@ export function createTracker(onChange = () => {}) {
                     change(pending)
                     return 'unconfirmed'
                 }
-                if (pending?.id !== id) throw new Error('Sent, but you stopped waiting for it. Transaction: ' + submission.hash + '. Request: ' + text)
+                if (pending?.id !== id) throw new RequestError('Sent, but you stopped waiting for it. Transaction: ' + submission.hash + '. Request: ' + text)
                 change({ ...pending, isRestored: true })
                 return 'unconfirmed'
             } finally {

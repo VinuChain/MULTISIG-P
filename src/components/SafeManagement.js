@@ -11,7 +11,7 @@ import SafeInfo from './SafeInfo'
 import TransactionManager from './TransactionManager'
 
 import config from "../config.json"
-import { createTracker, getDeployedAddress } from '@/common/snapshot.mjs'
+import { RequestError, createTracker, getDeployedAddress, getReason } from '@/common/snapshot.mjs'
 import { useMultisigHistory } from '@/common/state'
 
 const REQUESTS_KEY = 'wallet-requests'
@@ -98,7 +98,7 @@ export default function SafeManagement() {
                 isActive = false
                 tracker.finish(restoredId)
                 if (receipt.status === 0) {
-                    setError(new Error('Your last request failed. Transaction: ' + restoredHash + '. Request: ' + restoredText))
+                    setError(new RequestError('Your last request failed. Transaction: ' + restoredHash + '. Request: ' + restoredText))
                     return
                 }
                 const address = restoredKey === DEPLOY_KEY ? getDeployedAddress(receipt) : null
@@ -141,10 +141,7 @@ export default function SafeManagement() {
         }
     }
 
-    function formatError(e) {
-        const text = String(e?.message ?? e)
-        return text.length <= 300 ? text : text.substring(0, 300) + '...'
-    }
+    const shownError = error ?? loadError
 
     useEffect(() => {
         loadFactory()
@@ -157,18 +154,19 @@ export default function SafeManagement() {
 
     return (
         <div className="box">
-            {(error || loadError) &&
+            {shownError &&
                 <article className="message is-danger">
                 <div className="message-header">
                   <p>Error</p>
-                  <button className="delete" aria-label="delete" onClick={() => { setError(null); setLoadError(null) }}></button>
+                  <button className="delete" aria-label="delete" onClick={() => error ? setError(null) : setLoadError(null)}></button>
                 </div>
-                <div className="message-body">
-                {formatError(error ?? loadError)}
+                <div className="message-body" style={{overflowWrap: 'anywhere'}}>
+                {shownError instanceof RequestError ? shownError.message : getReason(shownError)}
                 </div>
               </article>
             }
-            {pending && <div className="notification is-info" style={{overflowWrap: 'anywhere'}}>
+            {/* The key gives the next request another button, so that a held Enter key cannot stop it too */}
+            {pending && <div key={pending.id} className="notification is-info" style={{overflowWrap: 'anywhere'}}>
                 <p>Your last request is not finished: {pending.text}.{unsent.length == 0 && ' If your wallet asks for something, it is for this request.'}</p>
                 {pending.hash && <p>Transaction: {pending.hash}</p>}
                 {pending.hash && pending.isRestored && <p>It was sent, but it is not confirmed yet. This page keeps checking. If you changed its fee, look for the new transaction in your wallet before you send it again.</p>}

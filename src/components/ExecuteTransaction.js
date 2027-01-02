@@ -1,5 +1,5 @@
 import { describeCall, quoteText, showText } from "@/common/calldata.mjs"
-import { checkSnapshot, executeSnapshot, loadSnapshot, needsSignature, pollSnapshot } from "@/common/snapshot.mjs"
+import { RequestError, checkSnapshot, executeSnapshot, loadSnapshot, needsSignature, pollSnapshot } from "@/common/snapshot.mjs"
 import { compareNonce, getNextAction } from "@/common/transaction.mjs"
 import { maybeFormatEther } from "@/common/utils"
 import { useEffect, useMemo, useRef, useState } from "react"
@@ -57,7 +57,7 @@ export default function ExecuteTransaction({ safe, provider, transaction: transa
             if (wasSent === true && !isMounted.current) notify('Your request was mined: ' + fullText)
         } catch (e) {
             console.log(e)
-            setError(isMounted.current ? e : new Error(fullText + ': ' + e.message))
+            setError(isMounted.current ? e : RequestError.from(e, fullText))
         }
         // No other action until the new state is known
         setSnapshot(null)

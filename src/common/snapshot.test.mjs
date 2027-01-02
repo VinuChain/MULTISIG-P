@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ethers } from 'ethers'
-import { checkSnapshot, createTracker, executeSnapshot, getDeployedAddress, loadSnapshot, pollSnapshot } from './snapshot.mjs'
+import { RequestError, checkSnapshot, createTracker, executeSnapshot, getDeployedAddress, loadSnapshot, pollSnapshot } from './snapshot.mjs'
 
 const OWNER = '0x1111111111111111111111111111111111111111'
 const SAFE = '0x2222222222222222222222222222222222222222'
@@ -569,8 +569,15 @@ test('the rejection of a stopped request names it while another one is pending',
     await settle()
     tracker.stop()
     const second = tracker.submit({ text: 'B' }, () => other.promise)
-    answer.reject(new Error('user rejected transaction'))
-    await assert.rejects(first, /stopped waiting for. Request: A. user rejected transaction/)
+    answer.reject(new Error('user rejected transaction' + ' (details)'.repeat(100)))
+    await assert.rejects(first, e => {
+        assert.match(e.message, /stopped waiting for. Request: A. user rejected transaction/)
+        assert.ok(e.message.length < 420)
+        // It names the request already
+        assert.equal(RequestError.from(e, 'A'), e)
+        return e instanceof RequestError
+    })
+    assert.equal(RequestError.from(new Error('no answer'), 'A').message, 'A: no answer')
     assert.equal(state.text, 'B')
     other.resolve()
     await second

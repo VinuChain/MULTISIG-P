@@ -1,3 +1,4 @@
+import { RequestError } from '@/common/snapshot.mjs'
 import { useEffect, useRef, useState } from "react"
 
 const ethers = require('ethers')
@@ -27,7 +28,7 @@ export default function DepositEther ({ safe, provider, tracker, pending, notify
             if (wasSent === true) notify('Your request was mined: ' + text)
         } catch (e) {
             // The user may be looking at something else by now
-            setError(new Error('Deposit: ' + e.message))
+            setError(RequestError.from(e, 'Deposit ' + value + ' VC'))
         }
     }
 

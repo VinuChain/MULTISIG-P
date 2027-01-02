@@ -1,4 +1,4 @@
-import { getDeployedAddress } from '@/common/snapshot.mjs'
+import { RequestError, getDeployedAddress } from '@/common/snapshot.mjs'
 import { useMultisigHistory } from "@/common/state"
 import { useEffect, useRef, useState } from "react"
 
@@ -43,8 +43,8 @@ export default function SafeDeployer ({safeFactory, setSafe, setError, notify, t
             const address = e?.receipt?.status === 1 ? getDeployedAddress(e.receipt) : null
             if (address) {
                 addToMultisigHistory(address)
-                setError(new Error('Your new multisig is ' + address + '. You can connect to it from the history. ' + e.message))
-            } else setError(isMounted.current ? e : new Error('Deploy a multisig: ' + (e?.message ?? e)))
+                setError(new RequestError('Your new multisig is ' + address + '. You can connect to it from the history. ' + e.message))
+            } else setError(isMounted.current ? e : RequestError.from(e, 'Deploy a multisig with ' + description))
         }
     }
 
