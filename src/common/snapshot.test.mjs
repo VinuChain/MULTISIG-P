@@ -325,6 +325,20 @@ test('a stopped request cannot reach the wallet under the name of the next one',
     signature.resolve()
     await assert.rejects(second, /stopped waiting/)
     assert.deepEqual(asked, ['B', 'C signature', 'D'])
+
+    // Stopped after the signature, while the node estimates the gas: the wallet has no request, but could still get one
+    const estimate = deferred()
+    const third = tracker.submit({ text: 'E' }, async () => {
+        await ask('eth_signTypedData_v4', 'E signature')
+        await estimate.promise
+        await ask('eth_sendTransaction', 'E')
+    })
+    await settle()
+    tracker.stop()
+    await assert.rejects(tracker.submit({ text: 'F' }, async () => ask('eth_sendTransaction', 'F')), /may still reach your wallet/)
+    estimate.resolve()
+    await assert.rejects(third, /stopped waiting/)
+    assert.deepEqual(asked, ['B', 'C signature', 'D', 'E signature'])
 })
 
 test('a request outside the tracker works after another one has ended', async () => {
