@@ -4,14 +4,15 @@ import { providers } from 'ethers'
 import { useMetaMask } from "metamask-react"
 
 import Safe, { EthersAdapter, SafeFactory, SafeAccountConfig } from '@safe-global/protocol-kit'
-import { useEffect, useState } from 'react'
-import SafeDeployer from './SafeDeployer'
+import { useEffect, useRef, useState } from 'react'
+import SafeDeployer, { DEPLOY_KEY } from './SafeDeployer'
 import SafeConnector from './SafeConnector'
 import SafeInfo from './SafeInfo'
 import TransactionManager from './TransactionManager'
 
 import config from "../config.json"
-import { createTracker } from '@/common/snapshot.mjs'
+import { createTracker, getDeployedAddress } from '@/common/snapshot.mjs'
+import { useMultisigHistory } from '@/common/state'
 
 const PENDING_KEY = 'pending-request'
 
@@ -34,6 +35,16 @@ function loadPending() {
     }
 }
 
+// Outside the component, which starts again when the network or the connection changes. A second tracker would
+// allow a second submission.
+let onTrackerChange = () => {}
+let trackerState = { pending: null, stopped: [] }
+const tracker = createTracker((pending, stopped) => {
+    trackerState = { pending, stopped }
+    savePending(pending)
+    onTrackerChange(trackerState)
+})
+
 export default function SafeManagement() {
     const { status, connect, account, chainId, ethereum } = useMetaMask()
     const [safeFactory, setSafeFactory] = useState(null)
@@ -42,21 +53,29 @@ export default function SafeManagement() {
     const [ethAdapter, setEthAdapter] = useState(null)
     const [error, setError] = useState(null)
     const [showChoice, setShowChoice] = useState('connect')
-    // Kept here, so that disconnecting does not allow a second submission while one is pending
-    const [pending, setPending] = useState(null)
-    const [tracker] = useState(() => createTracker(newPending => {
-        savePending(newPending)
-        setPending(newPending)
-    }))
+    const [notice, setNotice] = useState(null)
+    const [{ pending, stopped }, setRequests] = useState(trackerState)
+    const { addToMultisigHistory } = useMultisigHistory()
+    const addToHistory = useRef(null)
+    addToHistory.current = addToMultisigHistory
 
     useEffect(() => {
+        onTrackerChange = setRequests
+        setRequests(trackerState)
         const saved = loadPending()
         if (saved) tracker.restore(saved)
-    }, [tracker])
+        return () => { onTrackerChange = () => {} }
+    }, [])
 
     // Nothing else waits for a request from before a reload, or one that the node could not confirm
     const restoredHash = pending?.isRestored ? pending.hash : null
     const restoredId = pending?.id
+    const restoredText = pending?.text
+    const restoredKey = pending?.key
+    useEffect(() => {
+        if (restoredId) setNotice(null)
+    }, [restoredId])
+
     useEffect(() => {
         if (!provider || !restoredHash) return
         const timer = setInterval(async () => {
@@ -64,13 +83,20 @@ export default function SafeManagement() {
                 const receipt = await provider.getTransactionReceipt(restoredHash)
                 if (!receipt) return
                 tracker.finish(restoredId)
-                if (receipt.status === 0) setError(new Error('Your last request failed. Transaction: ' + restoredHash))
+                if (receipt.status === 0) {
+                    setError(new Error('Your last request failed: ' + restoredText + '. Transaction: ' + restoredHash))
+                    return
+                }
+                const address = restoredKey === DEPLOY_KEY ? getDeployedAddress(receipt) : null
+                if (address) addToHistory.current(address)
+                setNotice('Your last request was mined: ' + restoredText + '. Transaction: ' + restoredHash +
+                    (address ? '. Your new multisig is ' + address + '. You can connect to it from the history.' : ''))
             } catch (e) {
                 console.log(e)
             }
         }, 5000)
         return () => clearInterval(timer)
-    }, [provider, restoredHash, restoredId, tracker])
+    }, [provider, restoredHash, restoredId, restoredText, restoredKey])
 
     // A multisig that loads late must not replace the one on the screen
     function connectSafe(newSafe) {
@@ -126,10 +152,19 @@ export default function SafeManagement() {
               </article>
             }
             {pending && <div className="notification is-info" style={{overflowWrap: 'anywhere'}}>
-                <p>Your last request is not finished: {pending.text}. If your wallet asks for something, it is for this request.</p>
+                <p>Your last request is not finished: {pending.text}.{stopped.length == 0 && ' If your wallet asks for something, it is for this request.'}</p>
                 {pending.hash && <p>Transaction: {pending.hash}</p>}
+                {pending.hash && pending.isRestored && <p>It was sent, but it is not confirmed yet. This page keeps checking.</p>}
                 <p>If your wallet shows that it was finished, rejected, dropped or replaced, you can stop waiting for it.</p>
                 <button className="button" onClick={tracker.stop}>Stop waiting</button>
+            </div>}
+            {stopped.length > 0 && <div className="notification is-warning" style={{overflowWrap: 'anywhere'}}>
+                <p>Your wallet may still show requests that you stopped waiting for. Reject them there, and check what you confirm:</p>
+                <ul>{stopped.map((text, i) => <li key={i}>{text}</li>)}</ul>
+            </div>}
+            {notice && <div className="notification is-success" style={{overflowWrap: 'anywhere'}}>
+                <button className="delete" aria-label="delete" onClick={() => setNotice(null)}></button>
+                <p>{notice}</p>
             </div>}
             {safe ? <>
                 <SafeInfo safe={safe} />

@@ -1,6 +1,8 @@
 import { useMultisigHistory } from "@/common/state"
 import { useEffect, useRef, useState } from "react"
 
+export const DEPLOY_KEY = 'deploy'
+
 export default function SafeDeployer ({safeFactory, setSafe, setError, tracker, pending}) {
     const [owners, setOwners] = useState([])
     const [numOwners, setNumOwners] = useState(1)
@@ -22,10 +24,10 @@ export default function SafeDeployer ({safeFactory, setSafe, setError, tracker, 
           
         try {
             let safeSdk
-            const wasSent = await tracker.submit({ text: 'Deploy a multisig', isWanted: () => isMounted.current }, async () => {
+            const wasSent = await tracker.submit({ text: 'Deploy a multisig', key: DEPLOY_KEY, isWanted: () => isMounted.current }, async () => {
                 safeSdk = await safeFactory.deploySafe({ safeAccountConfig })
             })
-            if (!wasSent) return // another one is running
+            if (wasSent !== true) return // another one is running, or SafeManagement follows this one
             setNewSafe(safeSdk)
             setError(null)
             addToMultisigHistory(await safeSdk.getAddress())

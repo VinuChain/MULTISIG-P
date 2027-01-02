@@ -306,6 +306,7 @@ test('a list that cannot fit in the call data is refused quickly', () => {
     const selector = ethers.utils.id('f(uint256[])').slice(0, 10)
     for (const file of [
         { functionName: 'f(uint256[])', data: selector, inputInfo: [{ value: list }] },
+        { functionName: 'f((uint256[]))', data: ethers.utils.id('f((uint256[]))').slice(0, 10), inputInfo: [{ value: '[' + list + ']' }] },
         { functionName: 'f(uint256' + '[1]'.repeat(80000) + ')', data: selector, inputInfo: [{ value: '1' }] }
     ]) {
         const start = Date.now()
@@ -315,4 +316,21 @@ test('a list that cannot fit in the call data is refused quickly', () => {
     // The smallest possible call data for a list still fits
     assert.equal(describeCall(build('f(uint256[] a)', [Array(500).fill('0')])).status, 'verified')
     assert.equal(describeCall(build('f(bool[][] a)', [Array(500).fill([])])).status, 'verified')
+})
+
+test('lists of tuples and of fixed lists can be signed', () => {
+    for (const count of [0, 1, 2, 3, 10, 50]) {
+        for (const [signature, item] of [
+            ['f((address to, uint256 amount)[] a)', [ALICE, '1']],
+            ['f((uint256 a)[] a)', ['1']],
+            ['f(uint256[2][] a)', ['1', '2']],
+            ['f((bool a, (uint8 b, uint8 c)[2] d)[] a)', [true, [['1', '2'], ['3', '4']]]],
+            ['f((address to, bytes data)[] a)', [ALICE, '0x']],
+            ['f((uint256[] a, string b)[] a)', [[], '']]
+        ]) {
+            assert.equal(describeCall(build(signature, [Array(count).fill(item)])).status, 'verified', signature + ' ' + count)
+        }
+        if (count > 0) assert.equal(describeCall(build(`f(uint256[2][${count}] a)`, [Array(count).fill(['1', '2'])])).status, 'verified')
+    }
+    assert.equal(describeCall(build('f()', [])).status, 'verified')
 })

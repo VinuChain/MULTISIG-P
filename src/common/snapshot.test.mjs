@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ethers } from 'ethers'
-import { checkSnapshot, createTracker, executeSnapshot, loadSnapshot, pollSnapshot } from './snapshot.mjs'
+import { checkSnapshot, createTracker, executeSnapshot, getDeployedAddress, loadSnapshot, pollSnapshot } from './snapshot.mjs'
 
 const OWNER = '0x1111111111111111111111111111111111111111'
 const SAFE = '0x2222222222222222222222222222222222222222'
@@ -338,7 +338,7 @@ test('a transaction that was sent stays pending if the node does not confirm it'
     const states = []
     const tracker = createTracker(state => states.push(state))
     const sendThen = fail => async () => { await tracker.ask('eth_sendTransaction', async () => '0xhash'); return fail() }
-    await assert.rejects(tracker.submit({ text: 'deposit' }, sendThen(() => { throw new Error('no connection') })), /Sent, but.*0xhash/)
+    assert.equal(await tracker.submit({ text: 'deposit' }, sendThen(() => { throw new Error('no connection') })), 'unconfirmed')
     assert.deepEqual([states.at(-1).hash, states.at(-1).isRestored], ['0xhash', true])
     assert.equal(await tracker.submit({ text: 'deposit' }, async () => {}), false)
     tracker.finish(states.at(-1).id)
@@ -349,4 +349,49 @@ test('a transaction that was sent stays pending if the node does not confirm it'
         await assert.rejects(tracker.submit({ text: 'deposit' }, sendThen(fail)), /final/)
         assert.equal(states.at(-1), null)
     }
+})
+
+test('a stopped request is named until the wallet has answered it', async () => {
+    for (const isRejected of [false, true]) {
+        const states = []
+        const tracker = createTracker((pending, stopped) => states.push([pending?.text, stopped]))
+        const answer = deferred(), other = deferred()
+        const ask = reply => () => tracker.ask('eth_sendTransaction', async () => {
+            await reply.promise
+            if (isRejected) throw new Error('rejected')
+            return '0xhash'
+        })
+        const first = tracker.submit({ text: 'A' }, ask(answer)).catch(() => {})
+        await settle()
+        tracker.stop()
+        assert.deepEqual(states.at(-1), [undefined, ['A']])
+        const second = tracker.submit({ text: 'B' }, ask(other)).catch(() => {})
+        assert.deepEqual(states.at(-1), ['B', ['A']])
+        answer.resolve()
+        await first
+        assert.deepEqual(states.at(-1), ['B', []])
+        other.resolve()
+        await second
+        assert.deepEqual(states.at(-1), [undefined, []])
+    }
+
+    // One that was sent is no longer in the wallet
+    const states = []
+    const tracker = createTracker((pending, stopped) => states.push(stopped))
+    const mined = deferred()
+    const sent = tracker.submit({ text: 'A' }, async () => { await tracker.ask('eth_sendTransaction', async () => '0xhash'); await mined.promise })
+    await settle()
+    tracker.stop()
+    assert.deepEqual(states.at(-1), [])
+    mined.resolve()
+    await sent
+})
+
+test('the address of a deployed multisig is read from the receipt', () => {
+    const topic = ethers.utils.id('ProxyCreation(address,address)')
+    const word = '0x' + SAFE.slice(2).toLowerCase().padStart(64, '0')
+    const other = { topics: ['0x' + '1'.repeat(64)], data: '0x' }
+    assert.equal(getDeployedAddress({ logs: [other, { topics: [topic, word], data: '0x' + '0'.repeat(64) }] }), ethers.utils.getAddress(SAFE))
+    assert.equal(getDeployedAddress({ logs: [{ topics: [topic], data: word + '0'.repeat(64) }] }), ethers.utils.getAddress(SAFE))
+    assert.equal(getDeployedAddress({ logs: [other] }), null)
 })

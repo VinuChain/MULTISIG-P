@@ -1,3 +1,4 @@
+import { ethers } from 'ethers'
 import { getNextAction, isSameAddress, toSafeTransactionData } from './transaction.mjs'
 
 // Everything the review screen needs to decide what can be done. It is loaded and replaced as one, and it
@@ -98,7 +99,16 @@ export function pollSnapshot({ load, onSnapshot, onError, interval = 3000, timeo
     }
 }
 
-// Follows one wallet request at a time. `onChange` gets the pending one, { id, text, key, hash }, or null.
+// The address of the multisig that a deployment has created, or null. The address is indexed only since version 1.4.1
+const PROXY_CREATION = ethers.utils.id('ProxyCreation(address,address)')
+export function getDeployedAddress(receipt) {
+    const log = receipt?.logs?.find(({ topics }) => topics[0] == PROXY_CREATION)
+    if (!log) return null
+    return ethers.utils.getAddress(ethers.utils.hexDataSlice(log.topics[1] ?? log.data, 12, 32))
+}
+
+// Follows one wallet request at a time. `onChange` gets the pending one, { id, text, key, hash }, or null, and
+// the texts of the stopped ones that the wallet can still show.
 // There is no time limit, because a transaction can still be mined much later. Only the user can know that the
 // wallet has dropped it, and then calls `stop`.
 export function createTracker(onChange = () => {}) {
@@ -106,10 +116,18 @@ export function createTracker(onChange = () => {}) {
     // The last submission, until it has ended. That can be after `stop`. `isAtWallet` means that the wallet has
     // its request, so that it cannot ask for another one.
     let current = null
+    let stopped = []
 
     function change(newPending) {
         pending = newPending
-        onChange(pending)
+        onChange(pending, stopped.map(({ text }) => text))
+    }
+
+    // The wallet has answered
+    function forget(id) {
+        if (!stopped.some(other => other.id === id)) return
+        stopped = stopped.filter(other => other.id !== id)
+        change(pending)
     }
 
     function finish(id) {
@@ -118,7 +136,10 @@ export function createTracker(onChange = () => {}) {
 
     return {
         finish,
-        stop: () => change(null),
+        stop() {
+            if (current?.isAtWallet && !current.hash && pending?.id === current.id) stopped = [...stopped, pending]
+            change(null)
+        },
         // One from before the page was reloaded. `isRestored` means that only its receipt can end it
         restore: saved => { if (!pending) change({ ...saved, isRestored: true }) },
         // Sends a request to the wallet. Here, because ethers first asks the node for things like the gas, and
@@ -129,14 +150,15 @@ export function createTracker(onChange = () => {}) {
             const submission = current
             submission.assertWanted()
             submission.isAtWallet = true
-            const answer = await request()
+            const answer = await request().finally(() => forget(submission.id))
             if (isTransaction) submission.hash = answer
             if (isTransaction && pending?.id === submission.id) change({ ...pending, hash: answer })
             // After a signature, the transaction follows
             if (!isTransaction) submission.isAtWallet = false
             return answer
         },
-        // Returns false if another request is pending. `send` gets a function that throws after `stop`, or if
+        // Returns true if it was mined, false if another request is pending, and 'unconfirmed' if it was sent but
+        // the node did not say what happened. It then stays pending until `finish`. `send` gets a function that throws after `stop`, or if
         // `isWanted` returns false.
         async submit({ text, key, isWanted = () => true }, send) {
             if (pending) return false
@@ -173,7 +195,7 @@ export function createTracker(onChange = () => {}) {
                     throw e
                 }
                 change({ ...pending, isRestored: true })
-                throw new Error('Sent, but the node could not confirm it yet. Transaction: ' + submission.hash)
+                return 'unconfirmed'
             } finally {
                 if (current === submission) current = null
             }

@@ -236,9 +236,10 @@ function listValues(param, label, value, isTrusted) {
     }]
 }
 
-// Every item of a list takes at least 32 bytes in the call data
-function countItems(value) {
-    return Array.isArray(value) ? value.reduce((sum, item) => sum + countItems(item), value.length) : 0
+// The call data has at least this many words of 32 bytes for a value. A tuple or a list of fixed length takes
+// no space of its own, only its parts do. An empty list takes at least one word, for its length.
+function countWords(value) {
+    return Array.isArray(value) && value.length > 0 ? value.reduce((sum, item) => sum + countWords(item), 0) : 1
 }
 
 // Far more than any real function has, and longer ones take seconds to read
@@ -279,7 +280,7 @@ export function describeCall({ data, functionName, inputInfo }) {
 
         // Compare before decoding: decoding calldata nobody has checked can take very long.
         const values = fragment.inputs.map((input, i) => parseInput(input, inputInfo[i].value))
-        if (fragment.inputs.some(({ baseType }, i) => baseType == 'array' && countItems(values[i]) * 64 > calldata.length)) return mismatch
+        if (values.length > 0 && countWords(values) * 64 > calldata.length) return mismatch
         if (contractInterface.encodeFunctionData(fragment, values) !== calldata) return mismatch
         const decoded = contractInterface.decodeFunctionData(fragment, calldata)
         if (decoded.length !== fragment.inputs.length) return mismatch
