@@ -69,6 +69,9 @@ export default function SafeManagement() {
         return () => { onTrackerChange = () => {} }
     }, [])
 
+    const unsent = stopped.filter(({ hash }) => !hash)
+    const sent = stopped.filter(({ hash }) => hash)
+
     // Nothing else waits for a request from before a reload, or one that the node could not confirm
     const restoredHash = pending?.isRestored ? pending.hash : null
     const restoredId = pending?.id
@@ -160,17 +163,21 @@ export default function SafeManagement() {
               </article>
             }
             {pending && <div className="notification is-info" style={{overflowWrap: 'anywhere'}}>
-                <p>Your last request is not finished: {pending.text}.{stopped.length == 0 && ' If your wallet asks for something, it is for this request.'}</p>
+                <p>Your last request is not finished: {pending.text}.{unsent.length == 0 && ' If your wallet asks for something, it is for this request.'}</p>
                 {pending.hash && <p>Transaction: {pending.hash}</p>}
                 {pending.hash && pending.isRestored && <p>It was sent, but it is not confirmed yet. This page keeps checking. If you changed its fee, look for the new transaction in your wallet before you send it again.</p>}
                 <p>If your wallet shows that it was finished, rejected, dropped or replaced, you can stop waiting for it.</p>
                 <button className="button" onClick={tracker.stop}>Stop waiting</button>
             </div>}
-            {stopped.length > 0 && <div className="notification is-warning" style={{overflowWrap: 'anywhere'}}>
+            {unsent.length > 0 && <div className="notification is-warning" style={{overflowWrap: 'anywhere'}}>
                 <p>Your wallet may still show requests that you stopped waiting for. Reject them there, and check what you confirm:</p>
-                <ul>{stopped.map(({ id, text, hash, isRestored }) => <li key={id}>
-                    {text}{hash && '. You confirmed it, so it was sent. Transaction: ' + hash} {isRestored && <button className="button is-small" onClick={() => tracker.forget(id)}>My wallet no longer shows it</button>}
+                <ul>{unsent.map(({ id, text, isRestored }) => <li key={id}>
+                    {text} {isRestored && <button className="button is-small" onClick={() => tracker.forget(id)}>My wallet no longer shows it</button>}
                 </li>)}</ul>
+            </div>}
+            {sent.length > 0 && <div className="notification is-info" style={{overflowWrap: 'anywhere'}}>
+                <p>You confirmed these in your wallet after you stopped waiting for them, so they were sent. This page follows them when your last request is finished:</p>
+                <ul>{sent.map(({ id, text, hash }) => <li key={id}>{text}. Transaction: {hash}</li>)}</ul>
             </div>}
             {notice && <div className="notification is-success" style={{overflowWrap: 'anywhere'}}>
                 <button className="delete" aria-label="delete" onClick={() => setNotice(null)}></button>

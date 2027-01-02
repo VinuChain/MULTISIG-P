@@ -111,9 +111,9 @@ export function getDeployedAddress(receipt) {
 const isRepriced = e => e?.code == 'TRANSACTION_REPLACED' && e.cancelled === false && e.receipt?.status === 1
 
 // Follows one wallet request at a time. `onChange` gets the pending one, { id, text, key, hash }, or null, and
-// the stopped ones that the wallet can still show, as { id, text }. `isRestored` tells that one is from before
-// the page was reloaded, so that its answer cannot be seen. One with a `hash` was confirmed after all, while
-// another request was pending.
+// the stopped ones that the wallet can still show, as { id, text, key }. `isRestored` tells that one is from
+// before the page was reloaded, so that its answer cannot be seen. One with a `hash` was confirmed after all,
+// while another request was pending. It becomes the pending one when that has ended.
 // There is no time limit, because a transaction can still be mined much later. Only the user can know that the
 // wallet has dropped it, and then calls `stop`.
 export function createTracker(onChange = () => {}) {
@@ -124,7 +124,8 @@ export function createTracker(onChange = () => {}) {
     let stopped = []
 
     function change(newPending) {
-        pending = newPending
+        pending = newPending ?? stopped.find(({ hash }) => hash) ?? null
+        if (!newPending && pending) stopped = stopped.filter(other => other !== pending)
         onChange(pending, stopped)
     }
 
@@ -143,8 +144,8 @@ export function createTracker(onChange = () => {}) {
         finish,
         stop() {
             if (pending && !pending.hash && (pending.isRestored || (current?.isAtWallet && pending.id === current.id))) {
-                const { id, text, isRestored = false } = pending
-                stopped = [...stopped, { id, text, isRestored }]
+                const { id, text, key, isRestored = false } = pending
+                stopped = [...stopped, { id, text, key, isRestored }]
             }
             change(null)
         },
@@ -230,7 +231,12 @@ export function createTracker(onChange = () => {}) {
                 }
                 // Without a receipt, a transaction that was sent can still be mined, for example if the node did not answer
                 if (!submission.hash || e?.receipt || e?.code == 'TRANSACTION_REPLACED') {
+                    const isOther = pending && pending.id !== id
                     finish(id)
+                    if (isOther) {
+                        throw new Error('Not completed: an earlier request that you stopped waiting for. ' +
+                            (submission.hash ? 'Transaction: ' + submission.hash + '. ' : '') + 'Request: ' + text + '. ' + (e?.message ?? e))
+                    }
                     throw e
                 }
                 if (pending?.id !== id) throw new Error('Sent, but you stopped waiting for it. Transaction: ' + submission.hash + '. Request: ' + text)

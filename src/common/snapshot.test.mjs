@@ -492,6 +492,58 @@ test('a request that is stopped and then confirmed is shown until it is mined', 
     }
 })
 
+test('a request confirmed after it was stopped is followed when the other one has ended', async () => {
+    for (const isReloaded of [false, true]) {
+        let state
+        const save = (pending, stopped) => { state = structuredClone({ pending, stopped }) }
+        const tracker = createTracker(save)
+        const answer = deferred(), other = deferred(), mined = deferred()
+        const first = tracker.submit({ text: 'A', key: 'deploy' }, async () => {
+            await tracker.ask('eth_sendTransaction', () => answer.promise)
+            await mined.promise
+        })
+        await settle()
+        tracker.stop()
+        const second = tracker.submit({ text: 'B' }, () => other.promise)
+        answer.resolve('0xhash')
+        await settle()
+        let latest = tracker
+        if (isReloaded) {
+            const saved = state
+            latest = createTracker(save)
+            latest.restore(saved)
+            assert.deepEqual([state.pending.text, state.stopped.map(({ text }) => text)], ['B', ['A']])
+            latest.finish(state.pending.id)
+        } else {
+            other.resolve()
+            await second
+        }
+        // Only a restored one needs the page to look for its receipt
+        assert.deepEqual([state.pending.text, state.pending.key, state.pending.hash, Boolean(state.pending.isRestored), state.stopped],
+            ['A', 'deploy', '0xhash', isReloaded, []])
+        latest.stop()
+        assert.deepEqual(state, { pending: null, stopped: [] })
+        other.resolve()
+        mined.resolve()
+        await Promise.all([first, second])
+    }
+})
+
+test('the rejection of a stopped request names it while another one is pending', async () => {
+    let state
+    const tracker = createTracker(pending => { state = pending })
+    const answer = deferred(), other = deferred()
+    const first = tracker.submit({ text: 'A' }, () => tracker.ask('eth_sendTransaction', () => answer.promise))
+    await settle()
+    tracker.stop()
+    const second = tracker.submit({ text: 'B' }, () => other.promise)
+    answer.reject(new Error('user rejected transaction'))
+    await assert.rejects(first, /stopped waiting for. Request: A. user rejected transaction/)
+    assert.equal(state.text, 'B')
+    other.resolve()
+    await second
+})
+
 test('the address of a deployed multisig is read from the receipt', () => {
     const topic = ethers.utils.id('ProxyCreation(address,address)')
     const word = '0x' + SAFE.slice(2).toLowerCase().padStart(64, '0')
