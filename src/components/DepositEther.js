@@ -26,7 +26,7 @@ export default function DepositEther ({ safe, provider, tracker, pending, setSuc
             if (wasSent === true) setSuccess(true)
         } catch (e) {
             // The user may be looking at something else by now
-            setError(new Error('Deposit failed: ' + e.message))
+            setError(new Error('Deposit: ' + e.message))
         }
     }
 

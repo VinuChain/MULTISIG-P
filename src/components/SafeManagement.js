@@ -14,24 +14,25 @@ import config from "../config.json"
 import { createTracker, getDeployedAddress } from '@/common/snapshot.mjs'
 import { useMultisigHistory } from '@/common/state'
 
-const PENDING_KEY = 'pending-request'
+const REQUESTS_KEY = 'wallet-requests'
 
 // Also survives a reload, for example after a change of account
-function savePending(pending) {
+function saveRequests(requests) {
     try {
-        if (pending) sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending))
-        else sessionStorage.removeItem(PENDING_KEY)
+        if (requests.pending || requests.stopped.length > 0) sessionStorage.setItem(REQUESTS_KEY, JSON.stringify(requests))
+        else sessionStorage.removeItem(REQUESTS_KEY)
     } catch (e) {
         console.log(e)
     }
 }
 
-function loadPending() {
+function loadRequests() {
+    const isRequest = request => typeof request?.id == 'string' && typeof request.text == 'string'
     try {
-        const pending = JSON.parse(sessionStorage.getItem(PENDING_KEY))
-        return typeof pending?.id == 'string' && typeof pending.text == 'string' ? pending : null
+        const { pending, stopped } = JSON.parse(sessionStorage.getItem(REQUESTS_KEY))
+        return { pending: isRequest(pending) ? pending : null, stopped: stopped.filter(isRequest) }
     } catch {
-        return null
+        return { pending: null, stopped: [] }
     }
 }
 
@@ -39,9 +40,10 @@ function loadPending() {
 // allow a second submission.
 let onTrackerChange = () => {}
 let trackerState = { pending: null, stopped: [] }
+let isLoaded = false
 const tracker = createTracker((pending, stopped) => {
     trackerState = { pending, stopped }
-    savePending(pending)
+    saveRequests(trackerState)
     onTrackerChange(trackerState)
 })
 
@@ -62,8 +64,8 @@ export default function SafeManagement() {
     useEffect(() => {
         onTrackerChange = setRequests
         setRequests(trackerState)
-        const saved = loadPending()
-        if (saved) tracker.restore(saved)
+        if (!isLoaded) tracker.restore(loadRequests())
+        isLoaded = true
         return () => { onTrackerChange = () => {} }
     }, [])
 
@@ -160,13 +162,15 @@ export default function SafeManagement() {
             {pending && <div className="notification is-info" style={{overflowWrap: 'anywhere'}}>
                 <p>Your last request is not finished: {pending.text}.{stopped.length == 0 && ' If your wallet asks for something, it is for this request.'}</p>
                 {pending.hash && <p>Transaction: {pending.hash}</p>}
-                {pending.hash && pending.isRestored && <p>It was sent, but it is not confirmed yet. This page keeps checking.</p>}
+                {pending.hash && pending.isRestored && <p>It was sent, but it is not confirmed yet. This page keeps checking. If you changed its fee, look for the new transaction in your wallet before you send it again.</p>}
                 <p>If your wallet shows that it was finished, rejected, dropped or replaced, you can stop waiting for it.</p>
                 <button className="button" onClick={tracker.stop}>Stop waiting</button>
             </div>}
             {stopped.length > 0 && <div className="notification is-warning" style={{overflowWrap: 'anywhere'}}>
                 <p>Your wallet may still show requests that you stopped waiting for. Reject them there, and check what you confirm:</p>
-                <ul>{stopped.map((text, i) => <li key={i}>{text}</li>)}</ul>
+                <ul>{stopped.map(({ id, text, isRestored }) => <li key={id}>
+                    {text} {isRestored && <button className="button is-small" onClick={() => tracker.forget(id)}>My wallet no longer shows it</button>}
+                </li>)}</ul>
             </div>}
             {notice && <div className="notification is-success" style={{overflowWrap: 'anywhere'}}>
                 <button className="delete" aria-label="delete" onClick={() => setNotice(null)}></button>

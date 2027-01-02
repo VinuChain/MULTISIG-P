@@ -2,6 +2,7 @@ import { useMultisigHistory } from "@/common/state"
 import { useEffect, useRef, useState } from "react"
 
 export const DEPLOY_KEY = 'deploy'
+const MAX_OWNERS = 50
 
 export default function SafeDeployer ({safeFactory, setSafe, setError, tracker, pending}) {
     const [owners, setOwners] = useState([])
@@ -23,10 +24,11 @@ export default function SafeDeployer ({safeFactory, setSafe, setError, tracker, 
             owners: Array.from({ length: numOwners || 1 }, (_, i) => owners[i] ?? ''),
             threshold: Number(threshold)
         }
+        const text = 'Deploy a multisig with threshold ' + safeAccountConfig.threshold + ' and the owners ' + safeAccountConfig.owners.join(', ')
 
         try {
             let safeSdk
-            const wasSent = await tracker.submit({ text: 'Deploy a multisig', key: DEPLOY_KEY, isWanted: () => isMounted.current }, async () => {
+            const wasSent = await tracker.submit({ text, key: DEPLOY_KEY, isWanted: () => isMounted.current }, async () => {
                 safeSdk = await safeFactory.deploySafe({ safeAccountConfig })
             })
             if (wasSent !== true) return // another one is running, or SafeManagement follows this one
@@ -51,16 +53,16 @@ export default function SafeDeployer ({safeFactory, setSafe, setError, tracker, 
             <p>Deploy a new multisig</p>
 
             <label htmlFor="numOwners">Number of owners</label>
-            <input className="input" type="number" min={1} id="numOwners" value={numOwners} onChange={e => setNumOwners(parseInt(e.target.value))} />
+            <input className="input" type="number" min={1} max={MAX_OWNERS} id="numOwners" disabled={Boolean(pending)} value={numOwners || ''} onChange={e => setNumOwners(Math.min(MAX_OWNERS, Math.max(1, parseInt(e.target.value))))} />
 
             <label htmlFor="threshold">Threshold</label>
-            <input className="input" type="number" min={1} id="threshold" value={threshold} onChange={e => setThreshold(e.target.value)} />
+            <input className="input" type="number" min={1} id="threshold" disabled={Boolean(pending)} value={threshold} onChange={e => setThreshold(e.target.value)} />
 
             {
                 [...Array(numOwners || 1).keys()].map(i => (
                     <div key={i}>
                         <label htmlFor={`owner${i}`}>Owner {i + 1}</label>
-                        <input className="input" type="text" id={`owner${i}`} value={owners[i]} onChange={e => {
+                        <input className="input" type="text" id={`owner${i}`} disabled={Boolean(pending)} value={owners[i]} onChange={e => {
                             const newOwners = [...owners]
                             newOwners[i] = e.target.value
                             setOwners(newOwners)

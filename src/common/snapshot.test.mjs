@@ -289,7 +289,7 @@ test('the hash is known before the node has the transaction, and an old request 
 test('a request from before a reload blocks new ones until it is finished', async () => {
     const states = []
     const tracker = createTracker(state => states.push(state))
-    tracker.restore({ id: 'old', text: 'deposit', hash: '0xhash' })
+    tracker.restore({ pending: { id: 'old', text: 'deposit', hash: '0xhash' }, stopped: [] })
     assert.equal(states.at(-1).isRestored, true)
     assert.equal(await tracker.submit({ text: 'new' }, async () => {}), false)
     tracker.finish('other')
@@ -370,7 +370,7 @@ test('a deployment that the wallet sent again with a higher fee is followed unde
 test('a stopped request is named until the wallet has answered it', async () => {
     for (const isRejected of [false, true]) {
         const states = []
-        const tracker = createTracker((pending, stopped) => states.push([pending?.text, stopped]))
+        const tracker = createTracker((pending, stopped) => states.push([pending?.text, stopped.map(({ text }) => text)]))
         const answer = deferred(), other = deferred()
         const ask = reply => () => tracker.ask('eth_sendTransaction', async () => {
             await reply.promise
@@ -401,6 +401,51 @@ test('a stopped request is named until the wallet has answered it', async () => 
     assert.deepEqual(states.at(-1), [])
     mined.resolve()
     await sent
+})
+
+test('a request that the wallet may still show is named after a reload too', async () => {
+    for (const isStoppedBefore of [false, true]) {
+        // The state that the page saves
+        let saved
+        const save = (pending, stopped) => { saved = structuredClone({ pending, stopped }) }
+        const old = createTracker(save)
+        old.submit({ text: 'A' }, () => old.ask('eth_sendTransaction', () => new Promise(() => {})))
+        await settle()
+        if (isStoppedBefore) old.stop()
+
+        const tracker = createTracker(save)
+        tracker.restore(saved)
+        if (!isStoppedBefore) tracker.stop()
+        const mined = deferred()
+        const second = tracker.submit({ text: 'B' }, () => mined.promise)
+        assert.equal(saved.pending.text, 'B')
+        assert.deepEqual(saved.stopped.map(({ text, isRestored }) => [text, isRestored]), [['A', true]])
+        tracker.forget(saved.stopped[0].id)
+        assert.deepEqual([saved.pending.text, saved.stopped], ['B', []])
+        mined.resolve()
+        await second
+    }
+})
+
+test('a request that was sent and then stopped is not called a failure', async () => {
+    for (const isRepriced of [false, true]) {
+        const states = []
+        const tracker = createTracker(state => states.push(state))
+        const answer = deferred()
+        const first = tracker.submit({ text: 'deploy', key: 'deploy' }, async () => {
+            await tracker.ask('eth_sendTransaction', async () => '0xfirst')
+            await answer.promise
+            throw Object.assign(new Error('no connection'), isRepriced &&
+                { code: 'TRANSACTION_REPLACED', cancelled: false, receipt: { status: 1, transactionHash: '0xsecond' } })
+        })
+        await settle()
+        tracker.stop()
+        answer.resolve()
+        if (isRepriced) {
+            assert.equal(await first, 'unconfirmed')
+            assert.deepEqual([states.at(-1).hash, states.at(-1).key], ['0xsecond', 'deploy'])
+        } else await assert.rejects(first, /was sent, but you stopped waiting for it. Transaction: 0xfirst/)
+    }
 })
 
 test('the address of a deployed multisig is read from the receipt', () => {

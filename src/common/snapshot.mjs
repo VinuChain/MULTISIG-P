@@ -111,7 +111,8 @@ export function getDeployedAddress(receipt) {
 const isRepriced = e => e?.code == 'TRANSACTION_REPLACED' && e.cancelled === false && e.receipt?.status === 1
 
 // Follows one wallet request at a time. `onChange` gets the pending one, { id, text, key, hash }, or null, and
-// the texts of the stopped ones that the wallet can still show.
+// the stopped ones that the wallet can still show, as { id, text }. `isRestored` tells that one is from before
+// the page was reloaded, so that its answer cannot be seen.
 // There is no time limit, because a transaction can still be mined much later. Only the user can know that the
 // wallet has dropped it, and then calls `stop`.
 export function createTracker(onChange = () => {}) {
@@ -123,7 +124,7 @@ export function createTracker(onChange = () => {}) {
 
     function change(newPending) {
         pending = newPending
-        onChange(pending, stopped.map(({ text }) => text))
+        onChange(pending, stopped)
     }
 
     // The wallet has answered
@@ -140,11 +141,19 @@ export function createTracker(onChange = () => {}) {
     return {
         finish,
         stop() {
-            if (current?.isAtWallet && !current.hash && pending?.id === current.id) stopped = [...stopped, pending]
+            if (pending && !pending.hash && (pending.isRestored || (current?.isAtWallet && pending.id === current.id))) {
+                const { id, text, isRestored = false } = pending
+                stopped = [...stopped, { id, text, isRestored }]
+            }
             change(null)
         },
-        // One from before the page was reloaded. `isRestored` means that only its receipt can end it
-        restore: saved => { if (!pending) change({ ...saved, isRestored: true }) },
+        // The user says that the wallet no longer shows it
+        forget,
+        // What was there before the page was reloaded. `isRestored` means that only its receipt can end it
+        restore(saved) {
+            stopped = [...stopped, ...saved.stopped.map(other => ({ ...other, isRestored: true }))]
+            change(pending ?? (saved.pending && { ...saved.pending, isRestored: true }))
+        },
         // Sends a request to the wallet. Here, because ethers first asks the node for things like the gas, and
         // afterwards waits for the node before it returns the hash.
         async ask(method, request) {
@@ -191,15 +200,18 @@ export function createTracker(onChange = () => {}) {
                 return true
             } catch (e) {
                 // `send` was waiting for the first transaction, so its result is missing. The new one has it.
-                if (isRepriced(e) && pending?.id === id) {
-                    change({ ...pending, hash: e.receipt.transactionHash, isRestored: true })
+                if (isRepriced(e)) {
+                    const hash = e.receipt.transactionHash
+                    if (pending && pending.id !== id) throw new Error('It was mined with a higher fee. Transaction: ' + hash)
+                    change({ id, text, key, hash, isRestored: true })
                     return 'unconfirmed'
                 }
                 // Without a receipt, a transaction that was sent can still be mined, for example if the node did not answer
-                if (!submission.hash || e?.receipt || e?.code == 'TRANSACTION_REPLACED' || pending?.id !== id) {
+                if (!submission.hash || e?.receipt || e?.code == 'TRANSACTION_REPLACED') {
                     finish(id)
                     throw e
                 }
+                if (pending?.id !== id) throw new Error('It was sent, but you stopped waiting for it. Transaction: ' + submission.hash)
                 change({ ...pending, isRestored: true })
                 return 'unconfirmed'
             } finally {
