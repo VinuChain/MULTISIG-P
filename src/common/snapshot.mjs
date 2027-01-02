@@ -142,9 +142,11 @@ export function createTracker(onChange = () => {}) {
 
     return {
         finish,
-        stop() {
+        // Ignored if `id` is no longer the pending one, for example if another one has just taken its place
+        stop(id = pending?.id) {
+            if (pending?.id !== id) return
             if (pending && !pending.hash && (pending.isRestored || (current?.isAtWallet && pending.id === current.id))) {
-                const { id, text, key, isRestored = false } = pending
+                const { text, key, isRestored = false } = pending
                 stopped = [...stopped, { id, text, key, isRestored }]
             }
             change(null)
@@ -208,6 +210,7 @@ export function createTracker(onChange = () => {}) {
                     if (!isWanted()) throw new Error('Not sent, because you left the screen.')
                 }
             }
+            let isFollowed = false
             current = submission
             change({ id, text, key })
             try {
@@ -239,11 +242,18 @@ export function createTracker(onChange = () => {}) {
                     }
                     throw e
                 }
+                if (stopped.some(other => other.id === id)) {
+                    // Confirmed after it was stopped. It becomes the pending one later, so keep it
+                    isFollowed = true
+                    stopped = stopped.map(other => other.id === id ? { ...other, isRestored: true } : other)
+                    change(pending)
+                    return 'unconfirmed'
+                }
                 if (pending?.id !== id) throw new Error('Sent, but you stopped waiting for it. Transaction: ' + submission.hash + '. Request: ' + text)
                 change({ ...pending, isRestored: true })
                 return 'unconfirmed'
             } finally {
-                forget(id)
+                if (!isFollowed) forget(id)
                 if (current === submission) current = null
             }
         }

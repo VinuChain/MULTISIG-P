@@ -529,6 +529,38 @@ test('a request confirmed after it was stopped is followed when the other one ha
     }
 })
 
+test('a request confirmed after it was stopped is kept if the node fails', async () => {
+    let state
+    const tracker = createTracker((pending, stopped) => { state = { pending, stopped } })
+    const answer = deferred(), other = deferred(), node = deferred()
+    const first = tracker.submit({ text: 'A', key: 'deploy' }, async () => {
+        await tracker.ask('eth_sendTransaction', () => answer.promise)
+        await node.promise
+    })
+    await settle()
+    tracker.stop()
+    const second = tracker.submit({ text: 'B' }, () => other.promise)
+    answer.resolve('0xhash')
+    await settle()
+    node.reject(new Error('bad gateway'))
+    assert.equal(await first, 'unconfirmed')
+    assert.deepEqual([state.pending.text, state.stopped.map(({ text, hash }) => [text, hash])], ['B', [['A', '0xhash']]])
+    other.resolve()
+    await second
+    assert.deepEqual([state.pending.text, state.pending.key, state.pending.hash, state.pending.isRestored], ['A', 'deploy', '0xhash', true])
+})
+
+test('stopping a request never stops the one that takes its place', async () => {
+    let state
+    const tracker = createTracker(pending => { state = pending })
+    tracker.restore({ pending: { id: 'b', text: 'B', hash: '0xb' }, stopped: [{ id: 'a', text: 'A', hash: '0xa' }] })
+    tracker.stop('b')
+    tracker.stop('b')
+    assert.equal(state.text, 'A')
+    tracker.stop('a')
+    assert.equal(state, null)
+})
+
 test('the rejection of a stopped request names it while another one is pending', async () => {
     let state
     const tracker = createTracker(pending => { state = pending })

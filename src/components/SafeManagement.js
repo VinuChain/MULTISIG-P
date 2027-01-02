@@ -169,7 +169,8 @@ export default function SafeManagement() {
                 {pending.hash && <p>Transaction: {pending.hash}</p>}
                 {pending.hash && pending.isRestored && <p>It was sent, but it is not confirmed yet. This page keeps checking. If you changed its fee, look for the new transaction in your wallet before you send it again.</p>}
                 <p>If your wallet shows that it was finished, rejected, dropped or replaced, you can stop waiting for it.</p>
-                <button className="button" onClick={tracker.stop}>Stop waiting</button>
+                {/* The second click of a double click could stop the next one */}
+                <button className="button" onClick={e => { if (e.detail < 2) tracker.stop(pending.id) }}>Stop waiting</button>
             </div>}
             {unsent.length > 0 && <div className="notification is-warning" style={{overflowWrap: 'anywhere'}}>
                 <p>Your wallet may still show requests that you stopped waiting for. Reject them there, and check what you confirm:</p>
