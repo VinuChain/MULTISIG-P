@@ -448,6 +448,32 @@ test('a request that was sent and then stopped is not called a failure', async (
     }
 })
 
+test('a request that is stopped and then confirmed is shown until it is mined', async () => {
+    for (const isOtherPending of [false, true]) {
+        let state
+        const tracker = createTracker((pending, stopped) => { state = { pending, stopped } })
+        const answer = deferred(), mined = deferred(), other = deferred()
+        const first = tracker.submit({ text: 'A', key: 'a' }, async () => {
+            await tracker.ask('eth_sendTransaction', () => answer.promise)
+            await mined.promise
+        })
+        await settle()
+        tracker.stop()
+        const second = isOtherPending && tracker.submit({ text: 'B' }, () => other.promise)
+        answer.resolve('0xhash')
+        await settle()
+        if (isOtherPending) {
+            assert.equal(state.pending.text, 'B')
+            assert.deepEqual(state.stopped.map(({ text, hash }) => [text, hash]), [['A', '0xhash']])
+        } else assert.deepEqual([state.pending.text, state.pending.key, state.pending.hash, state.stopped], ['A', 'a', '0xhash', []])
+        mined.resolve()
+        assert.equal(await first, true)
+        assert.deepEqual([state.pending?.text, state.stopped], [isOtherPending ? 'B' : undefined, []])
+        other.resolve()
+        await second
+    }
+})
+
 test('the address of a deployed multisig is read from the receipt', () => {
     const topic = ethers.utils.id('ProxyCreation(address,address)')
     const word = '0x' + SAFE.slice(2).toLowerCase().padStart(64, '0')

@@ -142,7 +142,7 @@ export default function TransactionManager ({ safe, setError, provider, tracker,
                 <div>
                     {relevantCachedTransactions.map(({ cached, transaction, problem }, index) => {
                         return <span key={index}>
-                            <p style={{verticalAlign: 'center'}}><bdi dir="ltr">{cached.name ? quoteText(cached.name) : 'N/A'}</bdi></p>
+                            <p style={{verticalAlign: 'center'}}><bdi dir="ltr">{cached.name && typeof cached.name == 'string' ? quoteText(cached.name) : 'N/A'}</bdi></p>
                             {problem && <p>{problem} Build it again to use it.</p>}
                             {transaction && <button className="button is-success" onClick={() => openTransaction(transaction)}>Use</button>}
                             <button className="button is-warning" onClick={() => removeFromTransactionHistory(cached)}>Remove</button>

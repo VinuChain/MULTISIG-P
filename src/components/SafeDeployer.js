@@ -17,23 +17,24 @@ export default function SafeDeployer ({safeFactory, setSafe, setError, tracker, 
     }, [])
 
     const { addToMultisigHistory } = useMultisigHistory()
+    const safeAccountConfig = {
+        // Only the owners on the screen: the list can still hold more, from before their number was lowered
+        owners: Array.from({ length: numOwners || 1 }, (_, i) => owners[i] ?? ''),
+        threshold: Number(threshold)
+    }
+    const description = 'threshold ' + safeAccountConfig.threshold + ' and the owners ' + safeAccountConfig.owners.join(', ')
+
     async function deploy() {
         setError(null)
-        const safeAccountConfig = {
-            // Only the owners on the screen: the list can still hold more, from before their number was lowered
-            owners: Array.from({ length: numOwners || 1 }, (_, i) => owners[i] ?? ''),
-            threshold: Number(threshold)
-        }
-        const text = 'Deploy a multisig with threshold ' + safeAccountConfig.threshold + ' and the owners ' + safeAccountConfig.owners.join(', ')
-
         try {
             let safeSdk
-            const wasSent = await tracker.submit({ text, key: DEPLOY_KEY, isWanted: () => isMounted.current }, async () => {
+            const wasSent = await tracker.submit({ text: 'Deploy a multisig with ' + description, key: DEPLOY_KEY, isWanted: () => isMounted.current }, async () => {
                 safeSdk = await safeFactory.deploySafe({ safeAccountConfig })
             })
             if (wasSent !== true) return // another one is running, or SafeManagement follows this one
-            setNewSafe(safeSdk)
-            addToMultisigHistory(await safeSdk.getAddress())
+            const address = await safeSdk.getAddress()
+            setNewSafe({ safe: safeSdk, address, description })
+            addToMultisigHistory(address)
         } catch (e) {
             setError(isMounted.current ? e : new Error('Deploy a multisig: ' + (e?.message ?? e)))
         }
@@ -52,7 +53,7 @@ export default function SafeDeployer ({safeFactory, setSafe, setError, tracker, 
             <h2>Multisig Deployer</h2>
             <p>Deploy a new multisig</p>
 
-            <label htmlFor="numOwners">Number of owners</label>
+            <label htmlFor="numOwners">Number of owners (at most {MAX_OWNERS})</label>
             <input className="input" type="number" min={1} max={MAX_OWNERS} id="numOwners" disabled={Boolean(pending)} value={numOwners || ''} onChange={e => setNumOwners(Math.min(MAX_OWNERS, Math.max(1, parseInt(e.target.value))))} />
 
             <label htmlFor="threshold">Threshold</label>
@@ -71,10 +72,11 @@ export default function SafeDeployer ({safeFactory, setSafe, setError, tracker, 
                 ))
             }
 
-            {!newSafe && <button className="button" disabled={Boolean(pending)} onClick={deploy}>Deploy</button>}
+            {newSafe?.description !== description && <button className="button" disabled={Boolean(pending)} onClick={deploy}>Deploy</button>}
             { newSafe && (<>
-                <p>Multisig deployed.</p>
-                <button className="button is-primary" onClick={() => setSafe(newSafe)}>Connect to deployed multisig</button>
+                {/* The fields can be different by now */}
+                <p style={{overflowWrap: 'anywhere'}}>Multisig {newSafe.address} deployed, with {newSafe.description}.</p>
+                <button className="button is-primary" onClick={() => setSafe(newSafe.safe)}>Connect to deployed multisig</button>
             </>)}
         </div>
     )

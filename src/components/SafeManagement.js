@@ -89,7 +89,7 @@ export default function SafeManagement() {
                 isActive = false
                 tracker.finish(restoredId)
                 if (receipt.status === 0) {
-                    setError(new Error('Your last request failed: ' + restoredText + '. Transaction: ' + restoredHash))
+                    setError(new Error('Your last request failed. Transaction: ' + restoredHash + '. Request: ' + restoredText))
                     return
                 }
                 const address = restoredKey === DEPLOY_KEY ? getDeployedAddress(receipt) : null
@@ -168,8 +168,8 @@ export default function SafeManagement() {
             </div>}
             {stopped.length > 0 && <div className="notification is-warning" style={{overflowWrap: 'anywhere'}}>
                 <p>Your wallet may still show requests that you stopped waiting for. Reject them there, and check what you confirm:</p>
-                <ul>{stopped.map(({ id, text, isRestored }) => <li key={id}>
-                    {text} {isRestored && <button className="button is-small" onClick={() => tracker.forget(id)}>My wallet no longer shows it</button>}
+                <ul>{stopped.map(({ id, text, hash, isRestored }) => <li key={id}>
+                    {text}{hash && '. You confirmed it, so it was sent. Transaction: ' + hash} {isRestored && <button className="button is-small" onClick={() => tracker.forget(id)}>My wallet no longer shows it</button>}
                 </li>)}</ul>
             </div>}
             {notice && <div className="notification is-success" style={{overflowWrap: 'anywhere'}}>

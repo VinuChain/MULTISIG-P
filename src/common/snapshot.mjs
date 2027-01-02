@@ -112,7 +112,8 @@ const isRepriced = e => e?.code == 'TRANSACTION_REPLACED' && e.cancelled === fal
 
 // Follows one wallet request at a time. `onChange` gets the pending one, { id, text, key, hash }, or null, and
 // the stopped ones that the wallet can still show, as { id, text }. `isRestored` tells that one is from before
-// the page was reloaded, so that its answer cannot be seen.
+// the page was reloaded, so that its answer cannot be seen. One with a `hash` was confirmed after all, while
+// another request was pending.
 // There is no time limit, because a transaction can still be mined much later. Only the user can know that the
 // wallet has dropped it, and then calls `stop`.
 export function createTracker(onChange = () => {}) {
@@ -162,11 +163,28 @@ export function createTracker(onChange = () => {}) {
             const submission = current
             submission.assertWanted()
             submission.isAtWallet = true
-            const answer = await request().finally(() => forget(submission.id))
-            if (isTransaction) submission.hash = answer
-            if (isTransaction && pending?.id === submission.id) change({ ...pending, hash: answer })
-            // After a signature, the transaction follows
-            if (!isTransaction) submission.isAtWallet = false
+            const { id, text, key } = submission
+            let answer
+            try {
+                answer = await request()
+            } catch (e) {
+                forget(id)
+                throw e
+            }
+            if (!isTransaction) {
+                forget(id)
+                submission.isAtWallet = false // the transaction follows
+                return answer
+            }
+            submission.hash = answer
+            if (pending && pending.id !== id) {
+                stopped = stopped.map(other => other.id === id ? { ...other, hash: answer } : other)
+                change(pending)
+            } else {
+                // Also if the user stopped waiting, but then confirmed it
+                stopped = stopped.filter(other => other.id !== id)
+                change({ id, text, key, hash: answer })
+            }
             return answer
         },
         // Returns true if it was mined, false if another request is pending, and 'unconfirmed' if it was sent but
@@ -181,6 +199,8 @@ export function createTracker(onChange = () => {}) {
             const id = Date.now() + '-' + Math.random()
             const submission = {
                 id,
+                text,
+                key,
                 isAtWallet: false,
                 assertWanted() {
                     if (pending?.id !== id) throw new Error('Not sent, because you stopped waiting for it.')
@@ -215,6 +235,7 @@ export function createTracker(onChange = () => {}) {
                 change({ ...pending, isRestored: true })
                 return 'unconfirmed'
             } finally {
+                forget(id)
                 if (current === submission) current = null
             }
         }
